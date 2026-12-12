@@ -21,4 +21,9 @@ typedef struct {
 int mpe_flow(const nuon_image_t *img, uint32_t entry, mpe_flow_t *out);
 void mpe_flow_free(mpe_flow_t *f);
 
+/* helpers shared with the emitter */
+int mpe_sect_of(const nuon_image_t *img, uint32_t a);       /* first section holding a, or -1 */
+int mpe_split(char *t, char **mn, char *ops[6]);             /* "mn a,b" in place -> operand count */
+int mpe_reg_no(const char *op);                              /* "r12" or "r12)" -> 12, else -1 */
+
 #endif

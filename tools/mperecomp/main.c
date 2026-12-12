@@ -16,6 +16,9 @@
 #include "image.h"
 #include "mpe_decode.h"
 #include "flow.h"
+#include "emit.h"
+
+#define MPE_EMIT_FILES 16      /* nuon_recomp() in CMakeLists.txt lists the same count */
 
 static uint8_t *read_range(FILE *f, uint64_t off, size_t n) {
     uint8_t *b = malloc(n ? n : 1);
@@ -51,7 +54,8 @@ static int usage(void) {
     fprintf(stderr, "usage: mperecomp info <disc.iso|NUON.CD|nuon.run|app.cof>\n"
                     "       mperecomp extract <disc.iso|NUON.CD|nuon.run> <out.cof>\n"
                     "       mperecomp dis <file> [addr] [bytes] [--each]\n"
-                    "       mperecomp funcs <file> [--list]\n");
+                    "       mperecomp funcs <file> [--list]\n"
+                    "       mperecomp emit <file> <outdir>\n");
     return 2;
 }
 
@@ -90,6 +94,13 @@ int main(int argc, char **argv) {
                f.nfuncs, f.code_bytes, f.sect_bytes, 100.0 * f.code_bytes / (f.sect_bytes ? f.sect_bytes : 1), f.indirect, f.outside);
         mpe_flow_free(&f);
         return 0;
+    }
+    if (strcmp(argv[1], "emit") == 0 && argc >= 4) {
+        mpe_flow_t f;
+        mpe_flow(&img, img.entry, &f);
+        int r = mpe_emit(&img, &f, argv[3], MPE_EMIT_FILES);
+        mpe_flow_free(&f);
+        return r ? 1 : 0;
     }
     if (strcmp(argv[1], "dis") == 0) {
         uint32_t addr = argc >= 4 ? (uint32_t)strtoul(argv[3], NULL, 0) : img.entry;

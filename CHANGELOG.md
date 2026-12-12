@@ -14,6 +14,11 @@
   from `ld_s rz` prologues, delay slots, `jsr (rN)` resolved through `mv_s`
   constants).
 
+- `mperecomp emit` and `runtime/`: MPE code to C (packet snapshots for
+  parallel reads, delay slots copied inline, local gotos, direct calls) and a
+  runtime with memory, control registers, dispatch and 80 instruction
+  shapes. CMake `nuon_recomp()` recompiles a program at build time.
+
 ### Fixed
 - Control-register operands: fields that print a name, `??register`, `rN`
   or `vN` are now one enumerated field. Tempest 3000 decodes at 100%.

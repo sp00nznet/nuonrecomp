@@ -13,7 +13,7 @@ typedef struct {
     mpe_flow_t *out; int capfuncs;
 } walk_t;
 
-static int sect_of(const nuon_image_t *img, uint32_t a) {
+int mpe_sect_of(const nuon_image_t *img, uint32_t a) {
     for (int i = 0; i < img->nsects; i++)
         if (img->sect[i].file_off && a - img->sect[i].vaddr < img->sect[i].size) return i;
     return -1;
@@ -35,7 +35,7 @@ static void push(walk_t *w, uint32_t a, const path_t *regs) {
 }
 
 static void add_func(walk_t *w, uint32_t a) {
-    int s = sect_of(w->img, a);
+    int s = mpe_sect_of(w->img, a);
     if (s < 0) { w->out->outside++; return; }
     if (bit(w, w->func, s, a, 1)) return;
     if (w->out->nfuncs == w->capfuncs) w->out->funcs = realloc(w->out->funcs, (w->capfuncs = w->capfuncs * 2 + 64) * 4);
@@ -44,7 +44,7 @@ static void add_func(walk_t *w, uint32_t a) {
 }
 
 /* split "mn a,b,c" (first line only) into mn and up to 6 operands, in place */
-static int split(char *t, char **mn, char *ops[6]) {
+int mpe_split(char *t, char **mn, char *ops[6]) {
     char *nl = strchr(t, '\n'); if (nl) *nl = 0;
     *mn = t;
     char *sp = t + strcspn(t, " ,");     /* "rts,nop" has no space */
@@ -55,7 +55,7 @@ static int split(char *t, char **mn, char *ops[6]) {
     return n;
 }
 
-static int reg_no(const char *op) {      /* "r12" -> 12, else -1 */
+int mpe_reg_no(const char *op) {      /* "r12" -> 12, else -1 */
     if (op[0] != 'r' || op[1] < '0' || op[1] > '9') return -1;
     char *e; long n = strtol(op + 1, &e, 10);
     return (*e && *e != ')') || n > 31 ? -1 : (int)n;
@@ -65,7 +65,7 @@ static void walk(walk_t *w, path_t p) {
     uint32_t a = p.addr;
     int slots = -1;                       /* >=0: packets left before the path ends */
     for (;;) {
-        int s = sect_of(w->img, a);
+        int s = mpe_sect_of(w->img, a);
         if (s < 0 || bit(w, w->seen, s, a, 0)) return;
         const coff_sect_t *sec = &w->img->sect[s];
         const uint8_t *base = w->img->coff + sec->file_off;
@@ -78,7 +78,7 @@ static void walk(walk_t *w, path_t p) {
             w->out->code_bytes += in.len;
             char t[128], *mn, *ops[6];
             mpe_format(&in, t, sizeof t);
-            int n = split(t, &mn, ops), r = n ? reg_no(ops[n - 1]) : -1;
+            int n = mpe_split(t, &mn, ops), r = n ? mpe_reg_no(ops[n - 1]) : -1;
             if (!strcmp(mn, "bra") || !strcmp(mn, "lbra") || !strcmp(mn, "jmp") || !strcmp(mn, "jsr") ||
                 !strcmp(mn, "rts") || !strcmp(mn, "rti")) {
                 mpe_format(&in, cf, sizeof cf);
@@ -95,14 +95,14 @@ static void walk(walk_t *w, path_t p) {
         } while (!in.ends);
         if (cf[0]) {
             char *mn, *ops[6];
-            int n = split(cf, &mn, ops);
+            int n = mpe_split(cf, &mn, ops);
             int nop = n && !strcmp(ops[n - 1], "nop");
             int cond = n && ops[0][0] != '#' && ops[0][0] != '(' && strcmp(ops[0], "nop");
             int64_t target = -1;
             for (int k = 0; k < n; k++) {
                 if (ops[k][0] == '#') target = strtoul(ops[k] + 2, NULL, 16);
                 else if (ops[k][0] == '(') {
-                    int r = reg_no(ops[k] + 1);
+                    int r = mpe_reg_no(ops[k] + 1);
                     if (r >= 0 && p.known >> r & 1) target = p.reg[r]; else w->out->indirect++;
                 }
             }
@@ -136,7 +136,7 @@ int mpe_flow(const nuon_image_t *img, uint32_t entry, mpe_flow_t *out) {
      * pointer-table scanning when the emitter needs them. */
     for (int i = 0; i < img->nsects; i++) {
         const coff_sect_t *s = &img->sect[i];
-        if (!s->file_off || sect_of(img, s->vaddr) != i || (!(s->flags & 0x20) && sect_of(img, entry) != i)) continue;
+        if (!s->file_off || mpe_sect_of(img, s->vaddr) != i || (!(s->flags & 0x20) && mpe_sect_of(img, entry) != i)) continue;
         int start = 1;
         for (uint32_t a = s->vaddr; a - s->vaddr < s->size; ) {
             mpe_insn_t in; char t[128];
