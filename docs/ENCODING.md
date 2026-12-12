@@ -1,40 +1,83 @@
 # MPE instruction encoding (measured)
 
 The NUON architecture manual describes what each instruction does, not how it
-is encoded. The encoding is measured: `tools/oracle/oracle.py` writes chosen
-bit patterns into a COFF and asks the SDK's `vmdisasm.exe` (run as a black box)
-what they decode to. Our decoder will be scored against the same oracle.
+is encoded. We measure the encoding with the public SDK's own tools run as
+black boxes, and generate the decoder's table from those measurements:
 
-Status: **first sweep only.** Facts below are observations; anything marked
-*hypothesis* still needs a targeted probe.
+- `vmdisasm.exe` (disassembler): we write chosen bit patterns into a COFF and
+  read back what it prints.
+- `llama.exe` (assembler): we assemble known instructions and packets and read
+  the bytes from its listing.
+
+No SDK source or headers are read or used. The generated table
+(`tools/mperecomp/mpe_forms.inc`) holds only opcode masks, field bit positions
+and value maps; it contains nothing from any game.
+
+## Pipeline
+
+```
+seeds ──► explore.py ──► forms.json ──► gen_tables.py ──► mpe_forms.inc
+  ▲        (flip every bit of each        (field maps,        │
+  │         seed, follow new shapes)       PC-relative test)  ▼
+  └──────────── score.py --seeds ◄────── mperecomp dis --each vs vmdisasm
+```
+
+1. **Seeds**: `oracle.py asm` assembles one example of every instruction
+   shape, plus one encoding per shape from the full 16-bit sweep.
+2. **explore.py** flips every bit of each seed. A bit whose flip keeps the
+   printed shape (mnemonic plus operand kinds, with names and numbers as holes)
+   is an operand bit, and otherwise an opcode bit. New shapes found this way
+   are explored too. A form is keyed by shape, length and head byte.
+3. **gen_tables.py** assigns each operand bit to the operand it changes, then
+   maps fields to values: fields up to 10 bits are enumerated in full, and
+   wider ones are fitted as linear maps (sign extension and scaling are linear
+   mod 2^32) and checked on 32 random values. Moving the probe in memory tells
+   which operands are PC-relative. Identical layouts are merged.
+4. **score.py** is the conformance harness: it decodes the packet starting at
+   *every halfword* of a title's code sections with both tools and counts
+   exact matches. Misses become seeds for the next round.
+
+Lengths are measured with marker halfwords: `0xC000|i` decodes as
+`mul ri,r0`, which ends its packet, so the first marker printed after the
+instruction gives its length. The length is the *shortest* prefix of a probe
+that decodes with the marker straight after it. A longer probe can hold
+several instructions, and a prefix instruction can swallow a marker whole.
 
 ## Packets
 
-- An MPE executes *packets* of 1-5 instructions (one per unit: ECU, MEM, RCU,
-  ALU, MUL), 16 to 128 bits, halfword aligned, big-endian.
-- `vmdisasm` prints an address only at the start of a packet; the other
-  instructions of the packet follow on lines without one.
+An MPE executes *packets* of 1-5 instructions, one per unit (ECU, MEM, RCU,
+ALU, MUL), from 16 to 128 bits. Instructions are halfword aligned and
+big-endian. Branch targets are relative to the address of the **packet**, not
+of the instruction (both the manual and the oracle say so).
 
-## Leading halfword, all 65,536 values
+## Lengths and packet end
 
-| Head | Width | Contents |
+| Head | Length | Closes its packet |
 |---|---|---|
-| `0x0000-0x3FFF` | 16 | ALU short forms: `add/sub/cmp/and/or/eor/copy/add_sv` reg/imm, `asl/asr/lsr/btst #n` |
-| `0x4000-0x7FFF` | 16 | MUL/MEM/RCU/ECU short forms (`mul`, `ld_s/st_s`, `mv_s/mv_v`, `push/pop`, `rts`, `halt`); **does not end the packet** |
-| `0x8000-0x8FFF` | 16 | `nop` and forms not yet classified |
-| `0x9000-0x9FFF` | 32 | long ECU/ALU forms (`lbra cc,#addr`, 3-operand ALU) |
-| `0xA000-0xBFFF` | - | prefix of a longer (48/64-bit) form; undecodable alone |
-| `0xC000-0xFFFF` | 16 | same as `0x4000-0x7FFF` **and ends the packet** |
+| `0x0000-0x3FFF` | 16 | always (ALU short forms come last) |
+| `0x4000-0x7FFF` | 16 | never |
+| `0xC000-0xFFFF` | 16 | always (same forms as `0x4000-0x7FFF`; bit 15 is the flag) |
+| `0x8000-0x83FF` | 16 | bit 8 (`nop`, `breakpoint`) |
+| `0x84xx-0x87xx` | - | invalid |
+| `0x88xx-0x8Fxx` | 32-bit prefix + next instruction | decided by the instruction after the prefix |
+| `0x90xx-0x9Fxx` | 32 | when the second halfword's top nibble is `0xB` |
+| `0xA000-0xBFFF` | - | only valid as a second halfword |
 
-So bit 15 is an end-of-packet flag for the `0x4000` group. 14,464 of 65,536
-heads decode to nothing on their own (mostly in `0x6000-0x7FFF` and the `0xA/B`
-prefix range).
+The `0x88`-`0x8F` prefix extends the immediate of the instruction that follows
+it into a full 32-bit value (`mv_s #$8029bf94,r31` is `8c01 4dfc dff4`).
 
-## Open questions (next probes)
+## RCU decrement flags
 
-- Packet end for the ALU group and for 32/48/64-bit forms (*hypothesis:* a
-  bit in the last halfword).
-- Operand fields of every group: sweep each group's free bits with fixed
-  context and diff the printed operands.
-- The `0xA000-0xBFFF` prefix: sweep the second and third halfwords.
-- `dec rc0/rc1` bit-fields riding on RCU instructions.
+`dec rc0` and `dec rc1` are not instructions of their own. Any RCU instruction
+(head `0x74`-`0x7B`, ignoring bit 15, alone or after a prefix) carries them as
+flags: bit 1 is `dec rc0` and bit 0 is `dec rc1`. The SDK prints them as extra
+lines after the instruction, and so do we.
+
+## Known gaps
+
+- Control-register operands (a wide address field printed as a name) are only
+  mapped where a seed used them: see ROADMAP.md.
+- The SDK sometimes prints a `dec rcN` line without its leading tab. score.py
+  accepts both.
+
+Current scores are in the README.

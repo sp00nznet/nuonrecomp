@@ -3,14 +3,18 @@
  * Subcommands:
  *   info    <disc.iso | NUON.CD | nuon.run | app.cof>   describe the executable
  *   extract <disc.iso | NUON.CD | nuon.run> <out.cof>    write the bare MPE COFF
+ *   dis     <file> [addr] [bytes] [--each]              disassemble, in the SDK
+ *                                                       disassembler's layout;
+ *                                                       --each: the packet at every
+ *                                                       halfword (conformance corpus)
  *
- * Phase 1: containers. The MPE decoder (dis) and C emitter (emit) follow;
- * see ROADMAP.md.
+ * The C emitter (emit) follows; see ROADMAP.md.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "image.h"
+#include "mpe_decode.h"
 
 static uint8_t *read_range(FILE *f, uint64_t off, size_t n) {
     uint8_t *b = malloc(n ? n : 1);
@@ -44,7 +48,8 @@ static uint8_t *load_exe(const char *path, size_t *len, const char **from) {
 
 static int usage(void) {
     fprintf(stderr, "usage: mperecomp info <disc.iso|NUON.CD|nuon.run|app.cof>\n"
-                    "       mperecomp extract <disc.iso|NUON.CD|nuon.run> <out.cof>\n");
+                    "       mperecomp extract <disc.iso|NUON.CD|nuon.run> <out.cof>\n"
+                    "       mperecomp dis <file> [addr] [bytes] [--each]\n");
     return 2;
 }
 
@@ -72,6 +77,52 @@ int main(int argc, char **argv) {
         if (!o || fwrite(img.coff, 1, img.coff_size, o) != img.coff_size) { fprintf(stderr, "mperecomp: cannot write %s\n", argv[3]); return 1; }
         fclose(o);
         printf("wrote %s (%zu bytes, entry 0x%08x)\n", argv[3], img.coff_size, img.entry);
+        return 0;
+    }
+    if (strcmp(argv[1], "dis") == 0) {
+        uint32_t addr = argc >= 4 ? (uint32_t)strtoul(argv[3], NULL, 0) : img.entry;
+        uint32_t want = argc >= 5 ? (uint32_t)strtoul(argv[4], NULL, 0) : 0x100;
+        const coff_sect_t *sec = NULL;
+        for (int i = 0; i < img.nsects; i++)
+            if (img.sect[i].file_off && addr >= img.sect[i].vaddr && addr - img.sect[i].vaddr < img.sect[i].size) sec = &img.sect[i];
+        if (!sec) { fprintf(stderr, "mperecomp: 0x%08x is not in a section with data\n", addr); return 1; }
+        const uint8_t *base = img.coff + sec->file_off;
+        uint32_t end = sec->vaddr + sec->size, stop = addr + want < end ? addr + want : end;
+        int start_of_packet = 1, each = argc >= 6 && strcmp(argv[5], "--each") == 0;
+        uint32_t pkt = addr;
+        char text[128];
+        if (each) {                 /* one packet from every halfword */
+            for (uint32_t a = addr; a < stop; a += 2) {
+                uint32_t at = a;
+                do {
+                    mpe_insn_t in;
+                    if (mpe_decode(base + (at - sec->vaddr), end - at, at, a, &in)) {
+                        if (at == a) printf("%08x\t.dc.w\n", a);   /* else: the SDK just ends the packet */
+                        break;
+                    }
+                    mpe_format(&in, text, sizeof text);
+                    if (getenv("MPE_DEBUG")) printf("; form %d end %d\n", (int)(in.form - mpe_forms), in.ends);
+                    if (at == a) printf("%08x\t%s\n", a, text); else printf("\t%s\n", text);
+                    at += in.len;
+                    if (in.ends) break;
+                } while (at < end && at - a < 32);
+            }
+            return 0;
+        }
+        while (addr < stop) {
+            mpe_insn_t in;
+            if (start_of_packet) pkt = addr;
+            if (mpe_decode(base + (addr - sec->vaddr), end - addr, addr, pkt, &in)) {
+                printf("%08x\t.dc.w $%02x%02x\n", addr, base[addr - sec->vaddr], base[addr - sec->vaddr + 1]);
+                addr += 2; start_of_packet = 1;
+                continue;
+            }
+            mpe_format(&in, text, sizeof text);
+            if (getenv("MPE_DEBUG")) printf("; form %d end %d\n", (int)(in.form - mpe_forms), in.ends);
+            if (start_of_packet) printf("%08x\t%s\n", addr, text); else printf("\t%s\n", text);
+            addr += in.len;
+            start_of_packet = in.ends;
+        }
         return 0;
     }
     return usage();
