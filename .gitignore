@@ -1,0 +1,45 @@
+# Build output
+build/
+build-*/
+build-farm/
+*.obj
+*.o
+*.exe
+*.pdb
+*.ilk
+*.lib
+*.a
+
+# Game data and anything derived from it is never committed (REPO_RULES section 3)
+game/
+work/
+generated/
+*.iso
+*.zip
+*.7z
+*.cof
+*.run
+*.app
+*.dat
+*.n16
+*.cd
+*.CD
+*.pcm
+*.PCM
+nuon.*
+NUON.*
+
+# SDK files and oracle output (regenerate with tools/oracle)
+sdk/
+*.json
+
+# IDA / Ghidra
+*.i64
+*.idb
+*.gpr
+
+# Editor / OS
+.vs/
+.vscode/
+__pycache__/
+Thumbs.db
