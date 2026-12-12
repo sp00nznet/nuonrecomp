@@ -30,10 +30,16 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_test(NAME test_decode COMMAND test_decode)
 endif()
 
-# nuon_recomp(<target> <program.cof>): recompile a program at build time and
-# link it with the runtime. Generated C lands in the build tree only.
+# nuon_recomp(<target> <program.cof> [BLOBS name:src:size:vaddr:entry ...]):
+# recompile a program, and any code it copies into other MPEs, at build time
+# and link it with the runtime. Generated C lands in the build tree only.
 set(NUON_RECOMP_DIR ${CMAKE_CURRENT_LIST_DIR} CACHE INTERNAL "nuonrecomp source dir")
 function(nuon_recomp target cof)
+    cmake_parse_arguments(NR "" "" "BLOBS" ${ARGN})
+    set(blobargs)
+    foreach(b ${NR_BLOBS})
+        list(APPEND blobargs --blob ${b})
+    endforeach()
     set(gen ${CMAKE_CURRENT_BINARY_DIR}/${target}_gen)
     set(outs ${gen}/funcs.c)
     foreach(i RANGE 15)                 # MPE_EMIT_FILES in tools/mperecomp/main.c
@@ -46,12 +52,15 @@ function(nuon_recomp target cof)
     endforeach()
     add_custom_command(OUTPUT ${outs}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${gen}
-        COMMAND mperecomp emit ${cof} ${gen}
+        COMMAND mperecomp emit ${cof} ${gen} ${blobargs}
         DEPENDS mperecomp ${cof}
         COMMENT "Recompiling ${cof}")
-    add_executable(${target} ${outs} ${NUON_RECOMP_DIR}/runtime/mpe_rt.c ${NUON_RECOMP_DIR}/runtime/mpe_bios.c ${NUON_RECOMP_DIR}/runtime/mpe_main.c)
+    add_executable(${target} ${outs} ${NUON_RECOMP_DIR}/runtime/mpe_rt.c ${NUON_RECOMP_DIR}/runtime/mpe_bios.c ${NUON_RECOMP_DIR}/runtime/mpe_video.c ${NUON_RECOMP_DIR}/runtime/mpe_main.c)
     target_include_directories(${target} PRIVATE ${NUON_RECOMP_DIR}/runtime ${gen})
     target_link_libraries(${target} PRIVATE mpeimage)
+    if(WIN32)
+        target_link_libraries(${target} PRIVATE user32 gdi32)
+    endif()
     if(MSVC)
         target_compile_options(${target} PRIVATE /bigobj /wd4102)   # unused labels are normal here
     endif()

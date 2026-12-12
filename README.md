@@ -40,17 +40,19 @@ pulls the toolkit in as a submodule.
 
 - **Emitter and runtime.** `mperecomp emit` writes C, one function per
   routine, and CMake's `nuon_recomp()` builds it with `runtime/`. Recompiled
-  Ballistic builds in under a minute, runs from the disc image through a
-  high-level BIOS, loads and checksums its data, and stops where it starts
-  a helper program on a second MPE.
+  Ballistic builds in under a minute and runs from the disc image through a
+  high-level BIOS on all four MPEs: the program on MPE 3, its renderer and
+  overlays on MPEs 1 and 2, talking over the comm bus, with interrupts and
+  pixel DMA. It reaches its title screen and draws it into its render
+  target; a window shows the framebuffer.
   ([docs/RUNTIME.md](docs/RUNTIME.md))
 
-Not yet: the other three MPEs, comm bus, video,
-audio, interrupts. See [ROADMAP.md](ROADMAP.md).
+Not yet: the final colour pass of Ballistic's frames, input, audio. See
+[ROADMAP.md](ROADMAP.md).
 
 | Title | `info` / `extract` | Decode | Recompile | Runs |
 |---|---|---|---|---|
-| Ballistic | yes | **100%** of code | builds | boots, loads data; stops at the second MPE |
+| Ballistic | yes | **100%** of code | builds | all four MPEs; renders its title screen (final colour pass wrong) |
 | Tempest 3000 | yes (66 sections) | **100%** of code | - | - |
 | Homebrew `NUON.CD` (Breakout) | yes | - | - | - |
 

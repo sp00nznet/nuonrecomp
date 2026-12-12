@@ -12,6 +12,14 @@
 #include <string.h>
 #include <time.h>
 #include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+static void spin_yield(void) { Sleep(0); }
+#else
+#include <sched.h>
+static void spin_yield(void) { sched_yield(); }
+#endif
 #ifndef _WIN32
 #define _fseeki64 fseeko
 #endif
@@ -176,12 +184,12 @@ typedef int (*bios_fn)(mpe_t *m);   /* returns r0 */
 
 static FILE *disc;                     /* the disc image MediaRead reads from */
 static uint64_t media_base[8];         /* per handle: byte offset of the opened file */
-static uint32_t fields;                /* VidSync's field counter */
 static uint32_t heap = 0x40800000u;    /* MemAlloc: upper half of SDRAM */
 
 void mpe_bios_set_disc(FILE *f) { disc = f; }
 
 static void put32(mpe_t *m, uint32_t a, uint32_t v) { if (a) mpe_wr32(m, a, v); }
+static uint32_t get32(mpe_t *m, uint32_t a) { return mpe_rd32(m, &m->g, a); }
 
 static int ok0(mpe_t *m) { (void)m; return 0; }
 static int ok1(mpe_t *m) { (void)m; return 1; }
@@ -232,7 +240,7 @@ static int media_read(mpe_t *m) {
         fprintf(stderr, "mpe: MediaRead of %u blocks at %u to %08x failed\n", count, start, buf);
         return -1;
     }
-    if (cb) { m->g.r[0] = mode; m->g.r[1] = count - 1; mpe_call(m, cb); }
+    if (cb) { m->g.r[0] = mode; m->g.r[1] = count - 1; mpe_call_ret(m, cb); }
     return 0;
 }
 
@@ -256,10 +264,114 @@ static int dma_linear(mpe_t *m) {
     return 0;
 }
 
-/* long VidSync(int n) */
+/* void DMABiLinear(flags, base, xinfo, yinfo, mpeaddr): one pixel transfer */
+static int dma_bilinear(mpe_t *m) {
+    uint32_t c[5] = {A(0), A(1), A(2), A(3), A(4)};
+    mpe_pixel_dma(m, c);
+    return 0;
+}
+
+/* ---- video (bios.pdf section 10): where the main channel's bitmap is ---- */
+/* int VidConfig(VidDisplay *display, VidChannel *main, VidChannel *osd, void *reserved):
+ * VidChannel is dmaflags, base, dest x/y/w/h, src x/y/w/h, ... */
+static int vid_config(mpe_t *m) {
+    uint32_t c = A(1);
+    if (c) mpe_video_channel(get32(m, c), get32(m, c + 4), get32(m, c + 24), get32(m, c + 28), get32(m, c + 32), get32(m, c + 36));
+    return 1;
+}
+/* void VidSetup(void *base, long dmaflags, int width, int height, int vfilter) */
+static int vid_setup(mpe_t *m) { mpe_video_channel(A(1), A(0), 0, 0, A(2), A(3)); return 0; }
+/* int VidChangeBase(int which, long dmaflags, void *base): 0 is the main channel */
+static int vid_change_base(mpe_t *m) {
+    if (A(0) != 0) return 0;                  /* ponytail: no OSD channel */
+    mpe_video_base(A(1), A(2));
+    return 1;
+}
+
+/* long VidSync(int n): wait for n fields (0: one; -1, -2: no wait). The
+ * video interrupt keeps running while we wait. */
 static int vid_sync(mpe_t *m) {
-    if ((int32_t)A(0) != -1) fields += (int32_t)A(0) > 0 ? A(0) : 1;
-    return (int)fields;
+    int32_t n = (int32_t)A(0);
+    uint32_t until = mpe_fields + (n > 0 ? (uint32_t)n : n == 0 ? 1 : 0);
+    while ((int32_t)(mpe_fields - until) < 0) { MPE_POLL(m); spin_yield(); }
+    return (int)mpe_fields;
+}
+
+/* ---- interrupts (bios.pdf section 3): handlers for the level-1 sources,
+ * run on MPE 3 at loop back-edges like any other interrupt ---- */
+static uint32_t vectors[32];
+static volatile int in_isr;
+
+/* void *IntSetVector(int which, void *newvec): returns the old handler */
+static int int_set_vector(mpe_t *m) {
+    uint32_t w = A(0) & 31, old = vectors[w];
+    vectors[w] = A(1);
+    return (int)old;
+}
+static int int_get_vector(mpe_t *m) { return (int)vectors[A(0) & 31]; }
+
+/* ---- MPE 0's MiniBIOS (bios.pdf section 7), as far as games need it.
+ * Packets with comminfo $80-$ff are for the MiniBIOS and the audio code it
+ * hosts. The audio library's messages, as Ballistic uses them: $c0 copies
+ * code or data into MPE 0 (p0 dst, p1 src, p2 bytes); $af expects an $af
+ * packet back; $a0 configures the audio buffer. ponytail: the audio code is
+ * loaded but not run, so there is no sound and no $a0 refill requests. ---- */
+static mpe_t *other(mpe_t *m, uint32_t id);
+static struct { uint32_t p[4], info; } mini_q[16];
+static int mini_n;
+
+int mpe_minibios(mpe_t *from, const uint32_t p[4], uint32_t info) {
+    switch (info) {
+    case 0xc0: {
+        mpe_t *z = other(from, 0);
+        uint8_t *src = mpe_host(from, p[1], p[2]), *dst = z ? mpe_host(z, p[0], p[2]) : NULL;
+        if (src && dst) { memcpy(dst, src, p[2]); mpe_note_load(z, p[0], p[2], p[1]); }
+        return 0;
+    }
+    case 0xaf:
+        if (mini_n < 16) { memcpy(mini_q[mini_n].p, p, 16); mini_q[mini_n++].info = 0xaf; }
+        return 0;
+    }
+    static int logged;
+    if (logged++ < 8) fprintf(stderr, "mpe: MiniBIOS packet %02x ignored: %08x %08x %08x %08x\n", info, p[0], p[1], p[2], p[3]);
+    return 0;
+}
+
+/* run the handlers installed for one interrupt, with the registers saved */
+static int run_isr(mpe_t *m, uint32_t h, const uint32_t *args, int nargs) {
+    mpe_regs_t g = m->g;
+    uint32_t jump = m->jump;
+    in_isr = 1;
+    m->jump = 0;
+    for (int i = 0; i < nargs; i++) m->g.r[i] = args[i];
+    mpe_call_ret(m, h);
+    int r = (int)m->g.r[0];
+    in_isr = 0;
+    m->g = g; m->jump = jump;
+    return r;
+}
+
+void mpe_bios_irq(mpe_t *m) {
+    if (in_isr) return;
+    static const int order[] = {31, 29};      /* video, then timer 0 */
+    for (int k = 0; k < 2; k++) {
+        int b = order[k];
+        if (!(m->ctl[0xd0 / 4] & 1u << b)) continue;
+        m->ctl[0xd0 / 4] &= ~(1u << b);       /* the BIOS clears its own sources */
+        if (vectors[b]) run_isr(m, vectors[b], NULL, 0);
+    }
+    if (!m->recv_full && mini_n) {            /* a MiniBIOS reply */
+        memcpy(m->recv, mini_q[0].p, 16);
+        m->recv_src = 0; m->recv_info = mini_q[0].info; m->recv_full = 1; m->recv_offered = 0;
+        memmove(mini_q, mini_q + 1, --mini_n * sizeof mini_q[0]);
+    }
+    /* kIntrCommRecv: CommHandler(id, comminfo, 0, 0, p0, p1, p2, p3); -1
+     * means it took the packet, else it stays for CommRecvInfo */
+    if (m->recv_full && !m->recv_offered && vectors[4]) {
+        uint32_t a[8] = {m->recv_src, m->recv_info, 0, 0, m->recv[0], m->recv[1], m->recv[2], m->recv[3]};
+        m->recv_offered = 1;
+        if (run_isr(m, vectors[4], a, 8) == -1) m->recv_full = 0;
+    }
 }
 
 /* int VidQueryConfig(VidDisplay *d): NTSC 720x480 */
@@ -275,7 +387,108 @@ static int time_elapsed(mpe_t *m) {
     return (int)ms;
 }
 
+/* ---- MPEs and the comm bus (bios.pdf sections 5, 6) ---- */
+static mpe_t *other(mpe_t *m, uint32_t id) {
+    if (id >= MPE_COUNT) return NULL;
+    if (!mpe_all[id]) {                   /* first use: give it local memory */
+        mpe_t *t = calloc(1, sizeof *t);
+        if (!t || mpe_init(t, (int)id)) return NULL;
+    }
+    (void)m;
+    return mpe_all[id];
+}
+
+static int mpe_alloc_specific(mpe_t *m) { return other(m, A(0)) ? (int)A(0) : -1; }
+
+/* void MPELoad(int mpe, void *mpeaddr, void *linkaddr, long size) */
+static int mpe_load_(mpe_t *m) {
+    mpe_t *t = other(m, A(0));
+    uint8_t *src = mpe_host(m, A(2), A(3)), *dst = t ? mpe_host(t, A(1), A(3)) : NULL;
+    if (!src || !dst) { fprintf(stderr, "mpe: MPELoad(%u, %08x, %08x, %x) out of range\n", A(0), A(1), A(2), A(3)); return 0; }
+    memcpy(dst, src, A(3));
+    mpe_note_load(t, A(1), A(3), A(2));
+    return 0;
+}
+
+static int mpe_write_register(mpe_t *m) { mpe_t *t = other(m, A(0)); if (t) mpe_wr32(t, A(1), A(2)); return 0; }
+static int mpe_read_register(mpe_t *m) { mpe_t *t = other(m, A(0)); return t ? (int)mpe_rd32(t, &t->g, A(1)) : 0; }
+static int mpe_run(mpe_t *m) { return other(m, A(0)) ? mpe_start((int)A(0), A(1)) : -1; }
+
+/* void CommSendDirect(long p0, long p1, long p2, long p3, int target, int info) */
+static int comm_send_direct(mpe_t *m) {
+    uint32_t p[4] = {A(0), A(1), A(2), A(3)};
+    mpe_comm_send(m, (int)A(4), p, A(5));
+    return (int)A(0);
+}
+
+/* void CommSend(int target, long *packet), CommSendInfo(int target, int info, long *packet) */
+static int comm_send_mem(mpe_t *m, uint32_t target, uint32_t info, uint32_t pkt) {
+    uint32_t p[4];
+    for (int i = 0; i < 4; i++) p[i] = mpe_rd32(m, &m->g, pkt + 4 * i);
+    mpe_comm_send(m, (int)target, p, info);
+    return 0;
+}
+static int comm_send(mpe_t *m) { return comm_send_mem(m, A(0), 0, A(1)); }
+static int comm_send_info(mpe_t *m) { return comm_send_mem(m, A(0), A(1), A(2)); }
+
+/* wait for a packet; 0 if none and !wait */
+static int comm_take(mpe_t *m, int wait, uint32_t p[4], uint32_t *src, uint32_t *info) {
+    for (long spins = 0; !m->recv_full; spins++) {
+        if (!wait) return 0;
+        if (spins == 2000000 && getenv("MPE_DEBUG"))
+            for (int i = 0; i < MPE_COUNT; i++)
+                if (mpe_all[i]) fprintf(stderr, "mpe: MPE %d waits for a packet; MPE %d: calls %llu rsp %d running %d full %d intctl %x r8-r11 %x %x %x %x\n",
+                                        m->id, i, (unsigned long long)mpe_all[i]->calls, mpe_all[i]->rsp, mpe_all[i]->running,
+                                        mpe_all[i]->recv_full, mpe_all[i]->ctl[0xf0 / 4], mpe_all[i]->g.r[8], mpe_all[i]->g.r[9],
+                                        mpe_all[i]->g.r[10], mpe_all[i]->g.r[11]),
+                    fprintf(stderr, "     loads: %08x<-%08x+%x %08x<-%08x+%x %08x<-%08x+%x\n",
+                            mpe_all[i]->loads[0].vaddr, mpe_all[i]->loads[0].src, mpe_all[i]->loads[0].size,
+                            mpe_all[i]->loads[1].vaddr, mpe_all[i]->loads[1].src, mpe_all[i]->loads[1].size,
+                            mpe_all[i]->loads[2].vaddr, mpe_all[i]->loads[2].src, mpe_all[i]->loads[2].size);
+        MPE_POLL(m);
+        spin_yield();
+    }
+    for (int i = 0; i < 4; i++) p[i] = mpe_rd32(m, &m->g, 0x20500810u + 4 * i);   /* frees the buffer */
+    *src = m->recv_src; *info = m->recv_info;
+    return 1;
+}
+
+/* comm_recv (assembly interface): packet in v0, sender in r4, info in r5 */
+static int comm_recv(mpe_t *m) {
+    uint32_t p[4], src, info;
+    comm_take(m, 1, p, &src, &info);
+    m->g.r[1] = p[1]; m->g.r[2] = p[2]; m->g.r[3] = p[3]; m->g.r[4] = src; m->g.r[5] = info;
+    return (int)p[0];
+}
+
+/* int CommRecvInfo(int *info, long *packet), CommRecvInfoQuery: -1 if none */
+static int comm_recv_info_(mpe_t *m, int wait) {
+    uint32_t p[4], src, info, ip = A(0), pp = A(1);
+    if (!comm_take(m, wait, p, &src, &info)) return -1;
+    put32(m, ip, info);
+    for (int i = 0; i < 4; i++) put32(m, pp + 4 * i, p[i]);
+    return (int)src;
+}
+static int comm_recv_info(mpe_t *m) { return comm_recv_info_(m, 1); }
+static int comm_recv_info_query(mpe_t *m) { return comm_recv_info_(m, 0); }
+static int comm_query(mpe_t *m) { return m->recv_full ? 0 : -1; }
+
 static const struct { uint32_t addr; bios_fn fn; } HANDLERS[] = {
+    {0x80000000u, comm_send},
+    {0x80000008u, comm_send_info},
+    {0x80000010u, comm_recv_info},
+    {0x80000018u, comm_recv_info_query},
+    {0x80000088u, mpe_alloc_specific},
+    {0x800000a0u, int_set_vector},    /* IntSetVectorX */
+    {0x800000a8u, int_get_vector},
+    {0x80000288u, comm_send_direct},
+    {0x80000290u, comm_recv},
+    {0x80000298u, comm_query},
+    {0x80000340u, ok0},               /* MPEStop: ponytail, a running host thread cannot be stopped */
+    {0x80000348u, mpe_run},
+    {0x80000358u, mpe_read_register},
+    {0x80000360u, mpe_write_register},
+    {0x80000388u, mpe_load_},
     {0x80000030u, controller_init},   /* ControllerInitialize */
     {0x80000048u, ok0},               /* DCacheSyncRegion */
     {0x80000050u, ok0},               /* DCacheSync */
@@ -283,7 +496,10 @@ static const struct { uint32_t addr; bios_fn fn; } HANDLERS[] = {
     {0x80000060u, ok0},               /* DCacheFlush */
     {0x80000070u, time_elapsed},      /* TimeElapsed */
     {0x800000b0u, vid_sync},          /* VidSync */
-    {0x800000c0u, ok1},               /* VidConfig (no display yet) */
+    {0x800000b8u, vid_setup},
+    {0x800000c0u, vid_config},
+    {0x800000d0u, vid_change_base},
+    {0x80000190u, dma_bilinear},
     {0x800000c8u, vid_query_config},  /* VidQueryConfig */
     {0x80000158u, mem_alloc},         /* MemAlloc */
     {0x80000168u, mem_local_scratch}, /* MemLocalScratch */

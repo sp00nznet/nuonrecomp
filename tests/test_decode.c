@@ -48,7 +48,7 @@ static void check_flow(void) {
     /* the emitter dispatches the register call and turns the branch into a goto */
     char *buf = NULL; long n = 0;
     FILE *c = NULL;
-    if (mpe_emit(&img, &f, ".", 1) == 0 && (c = fopen("code_000.c", "rb"))) {
+    if (mpe_emit(&(mpe_unit_in_t){"program", "", img, f}, 1, ".", 1) == 0 && (c = fopen("code_000.c", "rb"))) {
         fseek(c, 0, SEEK_END); n = ftell(c); fseek(c, 0, SEEK_SET);
         buf = calloc(n + 1, 1);
         if (fread(buf, 1, n, c) != (size_t)n) n = 0;

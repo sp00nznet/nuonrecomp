@@ -59,10 +59,56 @@ The program runner takes the disc image or a bare `.cof`:
 `ballistic "Ballistic (USA, Europe).iso"` finds `NUON/NUON.RUN`, recompiled
 at build time from the same file, and keeps the image open for `MediaRead`.
 
+## MPEs, comm bus, interrupts
+
+The program runs on MPE 3. Code it loads into another MPE is recompiled
+ahead of time as its own unit, named on the CMake line:
+
+    nuon_recomp(ballistic ballistic.cof BLOBS
+        mpe1:80364360:424:20300000:203003b0     # name:src:size:vaddr:entry, hex
+        ov6:80365cb8:4a4:20300400:20300400 ...)
+
+`src` is where the bytes sit in the program, `vaddr` where they run. Every
+load (`MPELoad`, linear DMA) is recorded per MPE; a call goes to the unit
+whose bytes were loaded last over the target, so overlays that share an
+address each get their own code. If no unit matches, the runner stops and
+prints the `BLOBS` entry to add. A target one unit calls in another (an
+overlay calling the resident loop) becomes a function of the unit that
+holds it; overlays at the same address never seed each other.
+
+Each MPE is a host thread. A shadow return stack (`MPE_ENTER`/`MPE_LEAVE`)
+lets `rts` and `jmp` return through C; any other jump goes to a trampoline.
+Interrupts are taken at loop back-edges (`MPE_POLL`): the comm receive
+interrupt is level-triggered off the full buffer, as on hardware. On MPE 3
+the BIOS owns interrupts: a clock thread raises video (60 Hz) and timer 0
+(200 Hz), and handlers set with `IntSetVector` run from there, comm
+handlers getting `(id, comminfo, 0, 0, p0..p3)`. Packets to MPE 0 while no
+code runs there go to a small MiniBIOS: `$c0` copies code or data into MPE
+0, `$af` is answered.
+
+## DMA and video
+
+DMA runs at once. Pixel DMA (flags, base, X, Y, MPE address) stores a
+bitmap in SDRAM row by row, XSIZE*8 pixels a row; only DMA and the video
+output read bitmaps, so the hardware's own layout does not matter. Types
+2, 3, 4, 5, 6 and 8 (32-bit in the MPE, 16-bit in SDRAM) are done; with
+ZZZ = 7 (pixel only) the MPE side holds the pixels alone. `VidConfig`,
+`VidSetup` and `VidChangeBase` name the bitmap the window shows.
+
+| Variable | Effect |
+|---|---|
+| `MPE_HEADLESS=1` | no window |
+| `MPE_SHOT=f.bmp`, `MPE_SHOT_AT=n` | write the frame at field n (default 600) |
+| `MPE_TRACE=1` | log BIOS calls |
+| `MPE_DEBUG=1` | other MPEs' calls, where MPE 3 is every 2 s, state at a trap |
+
 ## Not yet
 
-- Other MPEs: `MPELoad`/`MPERun` start a helper program on MPE 1, which
-  Ballistic then waits on over the comm bus.
-- Comm bus, `DMABiLinear`, video output, audio, interrupts.
+- Ballistic's final colour pass: the scene renders correctly into its
+  320x240 render target, but the pass that converts it into the displayed
+  framebuffer produces saturated values. Something in the helper's pixel
+  arithmetic is still wrong.
+- Audio (the MiniBIOS audio code is loaded, not run), Z compare in pixel
+  DMA, chained and backward pixel DMA, the OSD channel.
 - Load and multiply latency: results land at once. The manual's packing
   rules forbid code that could tell the difference.
