@@ -19,7 +19,20 @@
   runtime with memory, control registers, dispatch and 80 instruction
   shapes. CMake `nuon_recomp()` recompiles a program at build time.
 
+- BIOS at a high level (`runtime/mpe_bios.c`): all 151 jump-table entries
+  named, handlers for controller, timer, video query, memory, DMA and media
+  calls, and three Presentation Engine polls. `MPE_TRACE=1` logs calls.
+- The runner takes a disc image and reads `NUON/NUON.RUN` and the files
+  `MediaOpen` names from it.
+- `mperecomp funcs` finds entry points through jump tables (runs of code
+  pointers next to walked code). Ballistic: 965 functions.
+- `emit` decodes the 32-bit `ld_s`/`st_s` address field itself; the
+  disassembler prints `??register` for local addresses it has no name for.
+
 ### Fixed
+- `asl #n` shifted the wrong way: the disassembler prints the shift count
+  negated (`asl #4` prints as `asl #$fffffffc`).
+- `mpe_host` accepted any request longer than a region (unsigned underflow).
 - Control-register operands: fields that print a name, `??register`, `rN`
   or `vN` are now one enumerated field. Tempest 3000 decodes at 100%.
 - `score.py` scores each section from its own file; overlays sharing an

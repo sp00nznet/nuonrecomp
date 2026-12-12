@@ -8,7 +8,7 @@ typedef struct { uint32_t addr, known, reg[32]; } path_t;
 
 typedef struct {
     const nuon_image_t *img;
-    uint8_t *seen[NUON_MAX_SECTS], *func[NUON_MAX_SECTS];   /* one bit per halfword */
+    uint8_t *seen[NUON_MAX_SECTS], *func[NUON_MAX_SECTS], *pkt[NUON_MAX_SECTS];   /* one bit per halfword */
     path_t *work; int nwork, capwork;
     mpe_flow_t *out; int capfuncs;
 } walk_t;
@@ -70,6 +70,7 @@ static void walk(walk_t *w, path_t p) {
         const coff_sect_t *sec = &w->img->sect[s];
         const uint8_t *base = w->img->coff + sec->file_off;
         uint32_t pkt = a, setmask = 0, setval[32];
+        bit(w, w->pkt, s, a, 1);
         char cf[128] = "";
         mpe_insn_t in;
         do {
@@ -155,10 +156,43 @@ int mpe_flow(const nuon_image_t *img, uint32_t entry, mpe_flow_t *out) {
         }
     }
     while (w.nwork) walk(&w, w.work[--w.nwork]);
+    /* Jump and call tables: two or more consecutive aligned words, the first
+     * pointing at code we walked or right after it (the halfword before was
+     * walked), the rest at decodable code up to 64 bytes past the first,
+     * mark entry points. Ballistic's sine dispatch jumps through
+     * $8029_bbd8 into the tail that follows a jmp (r0) nothing else reaches.
+     * Repeat until no new code turns up. ponytail: a lone pointer is not
+     * trusted, and tables into code far from any walked code are missed. */
+    for (int found = 1; found; ) {
+        found = 0;
+        for (int i = 0; i < img->nsects; i++) {
+            const coff_sect_t *s = &img->sect[i];
+            if (!s->file_off) continue;
+            const uint8_t *b = img->coff + s->file_off;
+            uint32_t run[64]; int n = 0;
+            for (uint32_t o = 0; o + 4 <= s->size + 4; o += 4) {
+                uint32_t v = o + 4 <= s->size ? (uint32_t)b[o] << 24 | b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3] : 1;
+                int t = mpe_sect_of(img, v);
+                mpe_insn_t in;
+                if (t >= 0 && !(v & 1) && n < 64 && w.seen[t] &&
+                    (n ? v - run[0] <= 64 && !mpe_decode(img->coff + img->sect[t].file_off + (v - img->sect[t].vaddr),
+                                                         img->sect[t].vaddr + img->sect[t].size - v, v, v, &in)
+                       : bit(&w, w.pkt, t, v, 0) || (v > img->sect[t].vaddr && bit(&w, w.seen, t, v - 2, 0) && !bit(&w, w.seen, t, v, 0)))) {
+                    run[n++] = v; continue;
+                }
+                for (int k = 0; n >= 2 && k < n; k++) {
+                    int u = mpe_sect_of(img, run[k]);
+                    if (!bit(&w, w.func, u, run[k], 0)) { add_func(&w, run[k]); found = 1; }
+                }
+                n = 0;
+            }
+        }
+        while (w.nwork) walk(&w, w.work[--w.nwork]);
+    }
     qsort(out->funcs, out->nfuncs, 4, cmp_u32);
     for (int i = 0; i < img->nsects; i++) {
         if (w.seen[i]) out->sect_bytes += img->sect[i].size;
-        free(w.seen[i]); free(w.func[i]);
+        free(w.seen[i]); free(w.func[i]); free(w.pkt[i]);
     }
     free(w.work);
     return 0;

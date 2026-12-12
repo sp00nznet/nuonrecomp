@@ -60,7 +60,8 @@ void mpe_jump(mpe_t *m, uint32_t addr);       /* jump out of the current functio
 void mpe_return(mpe_t *m, uint32_t rz);
 void mpe_rti(mpe_t *m);
 void mpe_trap(mpe_t *m, uint32_t pc, const char *what);
-void mpe_bios(mpe_t *m, uint32_t addr);       /* call outside the program: BIOS (to do) */
+void mpe_bios(mpe_t *m, uint32_t addr);       /* call outside the program: mpe_bios.c */
+uint8_t *mpe_host(mpe_t *m, uint32_t a, uint32_t n);   /* host pointer to n plain bytes, or NULL */
 
 /* conditions, from the cc snapshot */
 #define F_(f) ((o->cc & (f)) != 0)

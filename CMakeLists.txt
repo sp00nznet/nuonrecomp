@@ -49,7 +49,7 @@ function(nuon_recomp target cof)
         COMMAND mperecomp emit ${cof} ${gen}
         DEPENDS mperecomp ${cof}
         COMMENT "Recompiling ${cof}")
-    add_executable(${target} ${outs} ${NUON_RECOMP_DIR}/runtime/mpe_rt.c ${NUON_RECOMP_DIR}/runtime/mpe_main.c)
+    add_executable(${target} ${outs} ${NUON_RECOMP_DIR}/runtime/mpe_rt.c ${NUON_RECOMP_DIR}/runtime/mpe_bios.c ${NUON_RECOMP_DIR}/runtime/mpe_main.c)
     target_include_directories(${target} PRIVATE ${NUON_RECOMP_DIR}/runtime ${gen})
     target_link_libraries(${target} PRIVATE mpeimage)
     if(MSVC)

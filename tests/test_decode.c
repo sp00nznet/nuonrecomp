@@ -27,21 +27,21 @@ static void check(const char *hex, const char *want, int want_len, int want_ends
 
 /* Assembled by the SDK's llama at vaddr 0:
  *   mv_s #$40,r2 / jsr (r2),nop / cmp #0,r0 / bra ne,skip,nop / rts nop
- *   skip: rts nop   ...nops...   $40: rts nop
+ *   skip: rts nop   ...nops...   $40: ld_s $20100c00,r1 / rts nop
  * Discovery must resolve the call through r2 and follow the branch. */
 static void check_flow(void) {
-    static uint8_t code[4 + 0x42];
+    static uint8_t code[4 + 0x46];
     const uint8_t prog[] = {0x94,0x40,0xb6,0x02, 0x92,0x22,0xbf,0x00, 0x20,0x00,
                             0x90,0x03,0xb8,0x00, 0xf2,0x31, 0xf2,0x31};
     for (int i = 4; i < (int)sizeof code; i += 2) code[i] = 0x81;     /* nop, ends */
     memcpy(code + 4, prog, sizeof prog);
-    code[4 + 0x40] = 0xf2; code[4 + 0x41] = 0x31;
+    memcpy(code + 4 + 0x40, "\x94\x01\xb2\x58\xf2\x31", 6);
     nuon_image_t img = {0};
     img.nsects = 1; img.coff = code; img.coff_size = sizeof code; img.entry = 0;
-    img.sect[0].vaddr = 0; img.sect[0].size = 0x42; img.sect[0].file_off = 4; img.sect[0].flags = 0x20;
+    img.sect[0].vaddr = 0; img.sect[0].size = 0x46; img.sect[0].file_off = 4; img.sect[0].flags = 0x20;
     mpe_flow_t f;
     mpe_flow(&img, 0, &f);
-    if (f.nfuncs != 2 || f.funcs[0] != 0 || f.funcs[1] != 0x40 || f.code_bytes != 20 || f.indirect) {
+    if (f.nfuncs != 2 || f.funcs[0] != 0 || f.funcs[1] != 0x40 || f.code_bytes != 24 || f.indirect) {
         printf("FAIL flow: %d funcs, %u code bytes, %d indirect\n", f.nfuncs, f.code_bytes, f.indirect);
         fails++;
     }
@@ -54,8 +54,9 @@ static void check_flow(void) {
         if (fread(buf, 1, n, c) != (size_t)n) n = 0;
         fclose(c);
     }
-    if (!buf || !strstr(buf, "mpe_call(m, t_);") || !strstr(buf, "if (MPE_COND_ne(o))") || !strstr(buf, "goto L_00000010;")) {
-        printf("FAIL emit: generated code is missing the call, condition or branch\n");
+    if (!buf || !strstr(buf, "mpe_call(m, t_);") || !strstr(buf, "if (MPE_COND_ne(o))") || !strstr(buf, "goto L_00000010;") ||
+        !strstr(buf, "op_ld_s_kr(m, o, 0x20100c00u, 1);")) {
+        printf("FAIL emit: generated code is missing the call, condition, branch or local address\n");
         fails++;
     }
     free(buf);

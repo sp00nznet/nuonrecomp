@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 typedef struct {
     uint32_t addr, next;
@@ -100,8 +101,20 @@ static void parse_ecu(const char *txt, ecu_t *e) {
     }
 }
 
+/* The 32-bit ld_s/st_s/ld_sv/st_sv forms carry a 13-bit address field (insn
+ * bits 0-7 low, 21-25 high). The disassembler names only control registers
+ * and prints ??register for the rest, so decode the field itself. Bit layout
+ * measured with the SDK assembler: field bits 8-12 are address bits 2-6,
+ * bits 0-5 address bits 7-12, bits 6-7 pick the region (dtrom, dtram,
+ * control registers; ponytail: 11 is assumed to be $2060_0000, never seen). */
+static int64_t strtab_addr(const mpe_opdef_t *o, uint32_t f) {
+    static const uint32_t region[4] = {0x20000000u, 0x20100000u, 0x20500000u, 0x20600000u};
+    if (o->nbits != 13) return -1;
+    return region[f >> 6 & 3] | (f >> 8 & 31) << 2 | (f & 63) << 7;
+}
+
 /* operand -> kind letter and C argument; 0 if unknown */
-static int operand(const char *op, char *kind, char *arg, size_t n, int *unknown_ctl) {
+static int operand(const mpe_insn_t *in, int opk, const char *op, char *kind, char *arg, size_t n, int *unknown_ctl) {
     long v; char *e;
     if (op[0] == 'r' && (v = strtol(op + 1, &e, 10), e != op + 1 && !*e)) { *kind = 'r'; snprintf(arg, n, "%ld", v); return 1; }
     if (op[0] == 'v' && (v = strtol(op + 1, &e, 10), e != op + 1 && !*e)) { *kind = 'v'; snprintf(arg, n, "%ld", v); return 1; }
@@ -121,7 +134,12 @@ static int operand(const char *op, char *kind, char *arg, size_t n, int *unknown
     for (int i = 0; CTL[i].name; i++)
         if (!strcmp(op, CTL[i].name)) { *kind = 'k'; snprintf(arg, n, "0x%08xu", 0x20500000u + CTL[i].off); return 1; }
     if (op[0] >= 'a' && op[0] <= 'z' || op[0] == '?') {     /* a control register we have no address for */
-        *kind = 'k'; snprintf(arg, n, "MPE_CTL_UNKNOWN"); (*unknown_ctl)++; return 1;
+        int64_t a = -1;
+        if (opk < in->form->nops && in->form->ops[opk].kind == OP_STRTAB) a = strtab_addr(&in->form->ops[opk], (uint32_t)in->val[opk]);
+        *kind = 'k';
+        if (a >= 0) snprintf(arg, n, "0x%08xu", (uint32_t)a);
+        else { snprintf(arg, n, "MPE_CTL_UNKNOWN"); (*unknown_ctl)++; }
+        return 1;
     }
     return 0;
 }
@@ -148,7 +166,7 @@ static void emit_ops(FILE *f, const pkt_t *p, stats_t *st) {
             if (strcmp(mn, "nop") && strcmp(mn, "pad")) {
                 char kinds[8] = "", args[6][32], call[256];
                 int ok = 1;
-                for (int k = 0; k < n; k++) ok &= operand(ops[k], &kinds[k], args[k], sizeof args[k], &st->unknown_ctl);
+                for (int k = 0; k < n; k++) ok &= operand(&p->in[i], k, ops[k], &kinds[k], args[k], sizeof args[k], &st->unknown_ctl);
                 kinds[n] = 0;
                 if (!ok) { fprintf(f, "\tmpe_trap(m, 0x%08xu, \"%s\");\n", p->addr, p->txt[i]); st->bad_ops++; }
                 else {
