@@ -73,18 +73,22 @@ def main():
     shown = 0
     seeds = set()
     for name, vaddr, size, off in sections(data):
+        # overlays share addresses: give each section its own file so both
+        # tools read the same bytes
+        path = os.path.abspath("score_sect.cof")
+        open(path, "wb").write(o.coff(data[off:off + size], vaddr))
         if a.linear:
-            r = subprocess.run([o.vmdisasm(), a.coff, "0x%x:%d" % (vaddr, size)], capture_output=True, text=True)
+            r = subprocess.run([o.vmdisasm(), path, "0x%x:%d" % (vaddr, size)], capture_output=True, text=True)
             m = re.search(r"unable to decode instruction at 0x([0-9a-f]+)", r.stdout + r.stderr)
             stop = int(m.group(1), 16) if m else vaddr + size
             ref = {k: v for k, v in packets(r.stdout.splitlines()).items() if k < stop}
             if ref and m:
                 ref.pop(max(ref))          # the packet cut off by the failure
-            mine = packets(subprocess.run([a.mperecomp, "dis", a.coff, hex(vaddr), hex(stop - vaddr)],
+            mine = packets(subprocess.run([a.mperecomp, "dis", path, hex(vaddr), hex(stop - vaddr)],
                                           capture_output=True, text=True).stdout.splitlines())
         else:
-            ref = oracle_packets(a.coff, vaddr, size)
-            mine = packets(subprocess.run([a.mperecomp, "dis", a.coff, hex(vaddr), hex(size), "--each"],
+            ref = oracle_packets(path, vaddr, size)
+            mine = packets(subprocess.run([a.mperecomp, "dis", path, hex(vaddr), hex(size), "--each"],
                                           capture_output=True, text=True).stdout.splitlines())
         for addr, texts in ref.items():
             total += 1

@@ -40,8 +40,16 @@ def scatter(v, bits, idx):
 def enc(v, ln):
     return v.to_bytes(ln, "big")
 
+def loose(shape):
+    """Control-register fields also reach the register file and print it as
+    rN: a bare rN operand counts as a name, so those values stay in the field."""
+    return re.sub(r"(?<=[ ,])[rv]N(?=,|$)", "S", shape)
+
+def sh(t):
+    return loose(x.shape(t))
+
 def build(key, f):
-    name = x.shape_of(key)
+    name = loose(x.shape_of(key))
     # a sample printed as ??register hides its field: flips around an unknown
     # register stay unknown. Prefer one the oracle can name.
     ln = f["len"]
@@ -73,7 +81,7 @@ def build(key, f):
     cand = [b for b, r in sorted(flip.items()) if r is not None and b not in endbits]
     reprobe = x.probe([enc(v0 ^ (1 << b), ln) for b in cand])
     for i, (b, (t, l, e)) in enumerate(zip(cand, reprobe)):
-        if t is None or x.shape(t) != name:
+        if t is None or sh(t) != name:
             continue
         changed = [k for k, (a, c) in enumerate(zip(ops0, norm(split(t)[1], i))) if a != c]
         for k in changed:
@@ -85,7 +93,7 @@ def build(key, f):
     res = x.probe([enc(c, ln) for c in combos])
     valid = end = 0
     for i, (t, l, e) in enumerate(res):
-        if t is not None and l == ln and x.shape(t) == name:
+        if t is not None and l == ln and sh(t) == name:
             valid |= 1 << i
             end |= (1 << i) if e else 0
     used = set(endbits) | set(dontcare) | {b for bs in opbits.values() for b in bs}
@@ -98,11 +106,11 @@ def build(key, f):
             ops.append({"kind": "const", "text": op0}); continue
         # PC-relative? move the probe and see if the value follows
         pcrel = k in pcrels
-        if len(bits) <= MAXENUM or (not tmpl0 and len(bits) <= 14):
+        if len(bits) <= MAXENUM or ((not tmpl0 or loose(" " + x.kind(op0)) == " S") and len(bits) <= 14):
             vs = [scatter(v0, bits, i) for i in range(1 << len(bits))]
             texts = []
             for (t, l, e) in x.probe([enc(v, ln) for v in vs]):
-                texts.append(split(t)[1][k] if t and x.shape(t) == name and len(split(t)[1]) > k else None)
+                texts.append(split(t)[1][k] if t and sh(t) == name and len(split(t)[1]) > k else None)
             parsed = [num(t) if t else (None, None) for t in texts]
             tm = {p[0] for p in parsed if p[0]}
             if tmpl0 and tm == {tmpl0} and all(t is None or p[0] for t, p in zip(texts, parsed)):
@@ -116,7 +124,7 @@ def build(key, f):
         flips = [v0 ^ (1 << b) for b in bits]
         deltas = []
         for i, (t, l, e) in enumerate(x.probe([enc(v, ln) for v in flips])):
-            _, vv = num(split(t)[1][k]) if t and x.shape(t) == name else (None, None)
+            _, vv = num(split(t)[1][k]) if t and sh(t) == name else (None, None)
             deltas.append(None if vv is None else (vv - val0 - (x.slot_addr(i) - x.o.BASE if pcrel else 0)) & 0xFFFFFFFF)
         base = (val0 - (x.o.BASE if pcrel else 0)) & 0xFFFFFFFF
         # deltas measured around the sample: remove the sample's own bits
@@ -131,7 +139,7 @@ def build(key, f):
         miss = 0
         for i, (v, (t, l, e)) in enumerate(zip(tests, x.probe([enc(v, ln) for v in tests]))):
             want = (zero + sum(w for b, w in zip(bits, weights) if (v >> b) & 1) + (x.slot_addr(i) if pcrel else 0)) & 0xFFFFFFFF
-            got = num(split(t)[1][k])[1] if t and x.shape(t) == name else None
+            got = num(split(t)[1][k])[1] if t and sh(t) == name else None
             miss += got != want
         lin["miss"] = miss
         ops.append(lin)

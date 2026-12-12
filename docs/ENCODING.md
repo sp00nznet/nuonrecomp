@@ -73,10 +73,16 @@ it into a full 32-bit value (`mv_s #$8029bf94,r31` is `8c01 4dfc dff4`).
 flags: bit 1 is `dec rc0` and bit 0 is `dec rc1`. The SDK prints them as extra
 lines after the instruction, and so do we.
 
+## Control-register operands
+
+`ld_s`/`st_s`/`ld_sv`/... take a 13-bit control-register address (bits 0-7
+and 21-25 of the 32-bit form). It prints as a name (`odmactl`, `inten1`),
+as `??register`, or, where the address reaches the register file, as `rN`
+or `vN`. The generator treats a bare `rN`/`vN` operand as a name when
+grouping forms, so all of those values stay in one enumerated field.
+
 ## Known gaps
 
-- Control-register operands (a wide address field printed as a name) are only
-  mapped where a seed used them: see ROADMAP.md.
 - The SDK sometimes prints a `dec rcN` line without its leading tab. score.py
   accepts both.
 
