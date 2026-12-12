@@ -14,7 +14,7 @@ if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 endif()
 
-add_library(mpeimage STATIC tools/mperecomp/image.c tools/mperecomp/mpe_decode.c)
+add_library(mpeimage STATIC tools/mperecomp/image.c tools/mperecomp/mpe_decode.c tools/mperecomp/flow.c)
 target_include_directories(mpeimage PUBLIC tools/mperecomp)
 
 add_executable(mperecomp tools/mperecomp/main.c)
