@@ -128,9 +128,8 @@ Button bits (`MPE_PAD`): A 4000, B 0008, Start 2000, Nuon 1000, d-pad right
 
 ## Not yet
 
-- Some of Ballistic's sprites draw as solid blocks and every ball is green:
-  probably the CLUT pixel types (1 and 3) or transparency in pixel DMA.
-- Audio (the MiniBIOS audio code is loaded, not run), Z compare in pixel
-  DMA, chained and backward pixel DMA, the OSD channel.
+- A row of four tube-like blocks across Ballistic's level 1 screen: not yet
+  known whether the real game draws them.
+- Audio (the MiniBIOS audio code is loaded, not run), chained and backward pixel DMA, the OSD channel.
 - Load and multiply latency: results land at once. The manual's packing
   rules forbid code that could tell the difference.

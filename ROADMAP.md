@@ -2,8 +2,8 @@
 
 ## Next
 
-1. **Ballistic's sprites**: some draw as solid blocks and every ball is
-   green (CLUT pixel types, transparency).
+1. **Ballistic's level screen**: check the row of four blocks against the
+   real game.
 2. **`DeviceDetect`, `BiosPoll`** and the audio calls, now that play reaches
    them.
 3. **netlab recipe** running `score.py --min` on both titles so a decoder
