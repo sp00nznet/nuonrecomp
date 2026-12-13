@@ -43,16 +43,16 @@ pulls the toolkit in as a submodule.
   Ballistic builds in under a minute and runs from the disc image through a
   high-level BIOS on all four MPEs: the program on MPE 3, its renderer and
   overlays on MPEs 1 and 2, talking over the comm bus, with interrupts and
-  pixel DMA. It reaches its title screen and draws it into its render
-  target; a window shows the framebuffer.
+  pixel DMA. It shows its title screen, takes pad input from the keyboard
+  (or a scripted `MPE_PAD`), and plays Panic Mode: level 1, scoring.
   ([docs/RUNTIME.md](docs/RUNTIME.md))
 
-Not yet: the final colour pass of Ballistic's frames, input, audio. See
+Not yet: some sprites draw wrong, audio. See
 [ROADMAP.md](ROADMAP.md).
 
 | Title | `info` / `extract` | Decode | Recompile | Runs |
 |---|---|---|---|---|
-| Ballistic | yes | **100%** of code | builds | all four MPEs; renders its title screen (final colour pass wrong) |
+| Ballistic | yes | **100%** of code | builds | **in game**: menus, Panic Mode level 1 (some sprites wrong, no audio) |
 | Tempest 3000 | yes (66 sections) | **100%** of code | - | - |
 | Homebrew `NUON.CD` (Breakout) | yes | - | - | - |
 

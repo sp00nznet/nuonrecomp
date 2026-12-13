@@ -66,7 +66,8 @@ ahead of time as its own unit, named on the CMake line:
 
     nuon_recomp(ballistic ballistic.cof BLOBS
         mpe1:80364360:424:20300000:203003b0     # name:src:size:vaddr:entry, hex
-        ov6:80365cb8:4a4:20300400:20300400 ...)
+        ov6:80365cb8:4a4:20300400:20300400 ...
+        BLOBTABS rast:8029a288:300:20300da8)    # name:table:count:vaddr, hex
 
 `src` is where the bytes sit in the program, `vaddr` where they run. Every
 load (`MPELoad`, linear DMA) is recorded per MPE; a call goes to the unit
@@ -75,6 +76,9 @@ address each get their own code. If no unit matches, the runner stops and
 prints the `BLOBS` entry to add. A target one unit calls in another (an
 overlay calling the resident loop) becomes a function of the unit that
 holds it; overlays at the same address never seed each other.
+`BLOBTABS` reads a table of `count` (src, size) pairs from the program and
+makes one unit per distinct `src`, all loaded and entered at `vaddr`
+(Ballistic keeps 170 rasteriser variants that way).
 
 Each MPE is a host thread. A shadow return stack (`MPE_ENTER`/`MPE_LEAVE`)
 lets `rts` and `jmp` return through C; any other jump goes to a trampoline.
@@ -99,15 +103,33 @@ ZZZ = 7 (pixel only) the MPE side holds the pixels alone. `VidConfig`,
 |---|---|
 | `MPE_HEADLESS=1` | no window |
 | `MPE_SHOT=f.bmp`, `MPE_SHOT_AT=n` | write the frame at field n (default 600) |
+| `MPE_PAD=600:2000,630:0` | from field 600 hold buttons `2000` (hex), from 630 none |
 | `MPE_TRACE=1` | log BIOS calls |
 | `MPE_DEBUG=1` | other MPEs' calls, where MPE 3 is every 2 s, state at a trap |
 
+## Input
+
+`ControllerInitialize` returns the BIOS controller array (bios.pdf 11.2, 16
+bytes a slot); each field the runtime fills slot 1: status set, buttons from
+the keyboard while the window has focus, or from `MPE_PAD`.
+
+| Key | Button |
+|---|---|
+| Enter, Space | Start |
+| X, Z | A, B |
+| arrows | d-pad |
+| W A S D | C up, left, down, right |
+| Q, E | L, R shoulder |
+| Esc | Nuon |
+
+Button bits (`MPE_PAD`): A 4000, B 0008, Start 2000, Nuon 1000, d-pad right
+0100, up 0200, left 0400, down 0800, C right 0001, up 0002, left 0004, down
+8000, R 0010, L 0020.
+
 ## Not yet
 
-- Ballistic's final colour pass: the scene renders correctly into its
-  320x240 render target, but the pass that converts it into the displayed
-  framebuffer produces saturated values. Something in the helper's pixel
-  arithmetic is still wrong.
+- Some of Ballistic's sprites draw as solid blocks and every ball is green:
+  probably the CLUT pixel types (1 and 3) or transparency in pixel DMA.
 - Audio (the MiniBIOS audio code is loaded, not run), Z compare in pixel
   DMA, chained and backward pixel DMA, the OSD channel.
 - Load and multiply latency: results land at once. The manual's packing

@@ -55,7 +55,7 @@ static int usage(void) {
                     "       mperecomp extract <disc.iso|NUON.CD|nuon.run> <out.cof>\n"
                     "       mperecomp dis <file> [addr] [bytes] [--each]\n"
                     "       mperecomp funcs <file> [--list]\n"
-                    "       mperecomp emit <file> <outdir> [--blob name:src:size:vaddr:entry]...\n");
+                    "       mperecomp emit <file> <outdir> [--blob name:src:size:vaddr:entry]... [--blobtab name:table:count:vaddr]...\n");
     return 2;
 }
 
@@ -96,41 +96,73 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (strcmp(argv[1], "emit") == 0 && argc >= 4) {
-        /* --blob name:src:size:vaddr:entry  code the program copies to an MPE */
-        mpe_unit_in_t u[33] = {{"program", "", img}};
+        /* --blob name:src:size:vaddr:entry  code the program copies to an MPE
+         * --blobtab name:table:count:vaddr  count (src, size) pairs at table,
+         *   each copied to vaddr and entered there (repeated pairs count once) */
+        enum { MAXU = 1024 };
+        static mpe_unit_in_t u[MAXU]; static char names[MAXU][40];
+        static uint32_t *seeds[MAXU]; static int nseeds[MAXU], grew[MAXU];
+        u[0] = (mpe_unit_in_t){"program", "", img};
         int nu = 1;
-        for (int i = 4; i + 1 < argc && nu < 33; i += 2) {
-            if (strcmp(argv[i], "--blob")) continue;
-            static char names[32][32], prefixes[32][40];
-            unsigned src, size, vaddr, entry;
-            if (sscanf(argv[i + 1], "%31[^:]:%x:%x:%x:%x", names[nu - 1], &src, &size, &vaddr, &entry) != 5) {
-                fprintf(stderr, "mperecomp: --blob wants name:src:size:vaddr:entry (hex)\n");
-                return 1;
+        for (int i = 4; i + 1 < argc; i += 2) {
+            char nm[32]; unsigned a, b, c, d, e;
+            uint32_t list[2 * MAXU]; int nl = 0;
+            if (!strcmp(argv[i], "--blob")) {
+                if (sscanf(argv[i + 1], "%31[^:]:%x:%x:%x:%x", nm, &a, &b, &c, &d) != 5) {
+                    fprintf(stderr, "mperecomp: --blob wants name:src:size:vaddr:entry (hex)\n");
+                    return 1;
+                }
+                list[0] = a; list[1] = b; nl = 1; e = d;
+            } else if (!strcmp(argv[i], "--blobtab")) {
+                if (sscanf(argv[i + 1], "%31[^:]:%x:%x:%x", nm, &a, &b, &c) != 4) {
+                    fprintf(stderr, "mperecomp: --blobtab wants name:table:count:vaddr (hex)\n");
+                    return 1;
+                }
+                int s = mpe_sect_of(&img, a);
+                if (s < 0 || !img.sect[s].file_off || a - img.sect[s].vaddr + b * 8 > img.sect[s].size) {
+                    fprintf(stderr, "mperecomp: blob table %s at %08x is not inside the program\n", nm, a);
+                    return 1;
+                }
+                const uint8_t *t = img.coff + img.sect[s].file_off + (a - img.sect[s].vaddr);
+                for (unsigned x = 0; x < b && nl < MAXU; x++) {
+                    uint32_t sx = (uint32_t)t[8*x] << 24 | t[8*x+1] << 16 | t[8*x+2] << 8 | t[8*x+3];
+                    uint32_t zx = (uint32_t)t[8*x+4] << 24 | t[8*x+5] << 16 | t[8*x+6] << 8 | t[8*x+7];
+                    int seen = 0;
+                    for (int y = 0; y < nl; y++) seen |= list[2*y] == sx;
+                    if (!seen) { list[2*nl] = sx; list[2*nl+1] = zx; nl++; }
+                }
+                e = c;
+            } else continue;
+            for (int x = 0; x < nl; x++) {
+                uint32_t src = list[2*x], size = list[2*x+1];
+                if (nu == MAXU) { fprintf(stderr, "mperecomp: more than %d blobs\n", MAXU - 1); return 1; }
+                int s = mpe_sect_of(&img, src);
+                if (s < 0 || src - img.sect[s].vaddr + size > img.sect[s].size) {
+                    fprintf(stderr, "mperecomp: blob %s at %08x+%x is not inside the program\n", nm, src, size);
+                    return 1;
+                }
+                if (nl == 1 && !strcmp(argv[i], "--blob")) snprintf(names[nu], sizeof names[0], "%s", nm);
+                else snprintf(names[nu], sizeof names[0], "%s_%d", nm, x);
+                mpe_unit_in_t *bu = &u[nu];
+                bu->name = names[nu]; bu->prefix = strcat(strcpy(malloc(48), names[nu]), "_");
+                bu->src = src; bu->size = size;
+                bu->img = img;
+                bu->img.nsects = 1; bu->img.entry = e;
+                bu->img.sect[0] = img.sect[s];
+                bu->img.sect[0].file_off += src - img.sect[s].vaddr;
+                bu->img.sect[0].vaddr = c; bu->img.sect[0].size = size;
+                nu++;
             }
-            int s = mpe_sect_of(&img, src);
-            if (s < 0 || src - img.sect[s].vaddr + size > img.sect[s].size) {
-                fprintf(stderr, "mperecomp: blob %s at %08x+%x is not inside the program\n", names[nu - 1], src, size);
-                return 1;
-            }
-            snprintf(prefixes[nu - 1], sizeof prefixes[0], "%s_", names[nu - 1]);
-            mpe_unit_in_t *b = &u[nu++];
-            b->name = names[nu - 2]; b->prefix = prefixes[nu - 2]; b->src = src; b->size = size;
-            b->img = img;
-            b->img.nsects = 1; b->img.entry = entry;
-            b->img.sect[0] = img.sect[s];
-            b->img.sect[0].file_off += src - img.sect[s].vaddr;
-            b->img.sect[0].vaddr = vaddr; b->img.sect[0].size = size;
         }
         /* A unit may jump into another (an overlay branching back into the
          * resident loop): those targets become functions of the unit that
          * holds them. Repeat until no unit gains an entry point. */
         /* Overlays that share a load address never call each other: a
          * target only seeds units at another address. */
-        uint32_t *seeds[33] = {0}; int nseeds[33] = {0};
         for (int k = 0; k < nu; k++) mpe_flow(&u[k].img, u[k].img.entry, &u[k].flow);
         for (int again = nu > 1; again; ) {
             again = 0;
-            int grew[33] = {0};
+            memset(grew, 0, sizeof grew);
             for (int j = 0; j < nu; j++)
                 for (int x = 0; x < u[j].flow.next; x++)
                     for (int k = 1; k < nu; k++) {   /* the program's own discovery is already complete */

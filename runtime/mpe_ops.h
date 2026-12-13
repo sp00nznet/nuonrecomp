@@ -56,6 +56,8 @@ static inline void sub_(mpe_t *m, int d, uint32_t a, uint32_t b) {
 #define op_sub_irr(m, o, n, j, k)   sub_(m, k, R(j), n)
 #define op_sub_rrr(m, o, i, j, k)   sub_(m, k, R(j), R(i))
 #define op_sub_rir(m, o, i, n, k)   sub_(m, k, n, R(i))
+#define op_sub_rsr(m, o, i, s, k)   sub_(m, k, R(k), ashv(R(i), s))
+#define op_sub_isr(m, o, n, s, k)   sub_(m, k, R(k), ashv(n, s))
 #define op_cmp_rr(m, o, i, j)       sub_(m, -1, R(j), R(i))
 #define op_cmp_ir(m, o, n, j)       sub_(m, -1, R(j), n)
 #define op_cmp_ri(m, o, i, n)       sub_(m, -1, n, R(i))

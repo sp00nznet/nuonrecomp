@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Added
+- Controller input: slot 1 of the BIOS controller array from the keyboard,
+  or scripted per field with `MPE_PAD`.
+- `--blobtab name:table:count:vaddr` (CMake `BLOBTABS`): one unit per entry
+  of a (src, size) table in the program. Units are no longer capped at 33.
+- `sub Si,>>#n,Sk`.
 - `mperecomp dis`: table-driven MPE decoder (all instruction lengths, packet
   boundaries, 32-bit immediate prefix, RCU `dec` flags, packet-relative
   branches), printing in the SDK disassembler's layout.
