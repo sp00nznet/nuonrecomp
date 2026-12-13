@@ -3,6 +3,25 @@
 ## [Unreleased]
 
 ### Added
+- Overlay sections become units on their own: a COFF code section linked
+  to run somewhere other than where it is stored (`vaddr != paddr`) is MPE
+  code the program copies out, so no `BLOBS` line is needed for it
+  (Tempest 3000 has 23).
+- A unit-wide fallback for helper units: a jump into the middle of another
+  function runs `f_<unit>_any`, the whole unit in one function entered
+  through a `switch`.
+- `jmp (rN)` to one of the function's own labels (a switch through a table
+  loaded at run time) stays in the function.
+- MiniBIOS jump table below MPE 0's `intvec1` (`MINIcommrecv`,
+  `MINIcommrecvquery`, `MINIcommsend`); comminfo `$80`-`$ff` stays with the
+  MiniBIOS while user code runs on MPE 0.
+- `BiosGetInfo`. `cmpwc`; `mul_sv`/`mul_p` with a scalar, control-register
+  or vector multiplier and the `svshift` forms; `add_sv`/`sub_sv` with three
+  operands; `sub_p`; `st_pz (rN)`; shifts and rotates by a register in
+  `and`/`or`/`eor`/`ftst`/`bits`; `cmp #n,>>#m`; scalar and small-vector
+  loads and stores through `(xy)`/`(uv)`.
+- `mperecomp info` prints each section's paddr and flags. Traps always print
+  the calls in progress, the loads and (with `MPE_TRACK_PC`) the last PC.
 - `MPE_RECORD=dir` (with `MPE_RECORD_FROM`/`_TO`) writes every frame as a
   bitmap, for clips.
 - `MPE_TRACK_PC`: build with it and unmapped accesses name the packet.
@@ -58,6 +77,17 @@
   after a `jsr` whose delay slot holds a branch.
 
 ### Fixed
+- Sections load at their paddr (where an overlay is stored), not their vaddr.
+- A load into the middle of an earlier one keeps that one's tail; only
+  instruction-RAM loads are tracked, so data loads no longer evict code.
+- A call into an address another unit overlays dispatches at run time, and a
+  resident's entry points seed overlays that carry the same code there.
+- A return through several levels (a handler that pops its dispatcher's
+  `rz`) unwinds to that caller instead of calling the address.
+- Code after a function's last `rts` that only a pointer reaches is found.
+- DMA to another MPE starts that MPE's memory on first use.
+- One register snapshot per generated function: a copy per packet block let
+  MSVC frames grow past the stack.
 - Display colour: black is Y = 0 (no studio offset) and 16-bit pixels
   expand to the centre of each step. Ballistic's frames had a green cast;
   they now match its RGB render target.

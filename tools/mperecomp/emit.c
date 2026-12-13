@@ -183,6 +183,20 @@ static int by_count(const void *a, const void *b) { return ((const shape_t *)b)-
 
 typedef struct { int unknown_ctl, bad_ops, traps; } stats_t;
 
+/* Units that overlap at different load addresses (a resident whose tail is
+ * overlay space, and the overlays loaded there) share addresses: a call
+ * into the shared part goes to whatever is loaded now, so it dispatches at
+ * run time instead of linking to this unit's copy. Units at the same load
+ * address are alternatives, never loaded together. */
+static const mpe_unit_in_t *units; static int nunits, cur;
+static int shadowed(uint32_t t) {
+    for (int k = 0; k < nunits; k++) {
+        const coff_sect_t *s = &units[k].img.sect[0];
+        if (k != cur && s->vaddr != units[cur].img.sect[0].vaddr && t - s->vaddr < s->size) return 1;
+    }
+    return 0;
+}
+
 /* the non-ECU instructions of a packet (and their dec flags) */
 static void emit_ops(FILE *f, const pkt_t *p, stats_t *st) {
     for (int i = 0; i < p->n; i++) {
@@ -295,10 +309,15 @@ static void emit_slots(FILE *f, const pkt_t slot[2], int nop, stats_t *st) {
     }
 }
 
-static void emit_fn(FILE *f, fn_t *w, uint32_t entry, stats_t *st) {
-    walk_fn(w, entry);
+/* any: the unit's whole code in one function, entered through the switch
+ * at m->enter (a jump into the middle of another function) */
+static void emit_fn(FILE *f, fn_t *w, uint32_t entry, stats_t *st, int any) {
+    if (any) for (int i = 0; i < w->flow->nfuncs; i++) walk_fn(w, w->flow->funcs[i]);
+    else walk_fn(w, entry);
     qsort(w->list, w->nlist, 4, cmp_u32);
-    fprintf(f, "void f_%s%08x(mpe_t *m) {\n\tgoto L_%08x;\n", pfx, entry, entry);
+    int jumps = any;
+    if (any) fprintf(f, "void f_%sany(mpe_t *m) {\n\tmpe_regs_t o_; (void)o_;\n\tuint32_t jt_ = m->enter;\n\tgoto J_;\n", pfx);
+    else fprintf(f, "void f_%s%08x(mpe_t *m) {\n\tmpe_regs_t o_; (void)o_;\n\tuint32_t jt_ = 0; (void)jt_;\n\tgoto L_%08x;\n", pfx, entry, entry);
     for (int i = 0; i < w->nlist; i++) {
         pkt_t p, slot[2];
         uint32_t a = w->list[i];
@@ -321,7 +340,7 @@ static void emit_fn(FILE *f, fn_t *w, uint32_t entry, stats_t *st) {
                     emit_slots(f, slot, e.nop, st);
                     fprintf(f, "\t\tMPE_ENTER(m, 0x%08xu);\n", ret);
                     if (e.reg >= 0) fprintf(f, "\t\tmpe_call(m, t_);\n");
-                    else if (is_func(w->flow, e.target)) fprintf(f, "\t\tf_%s%08x(m);\n", pfx, e.target);
+                    else if (is_func(w->flow, e.target) && !shadowed(e.target)) fprintf(f, "\t\tf_%s%08x(m);\n", pfx, e.target);
                     else fprintf(f, "\t\tmpe_call(m, 0x%08xu);\n", e.target);
                     fprintf(f, "\t\tMPE_LEAVE(m);\n");
                     fprintf(f, "\t\tgoto L_%08x;\n", ret);
@@ -330,7 +349,7 @@ static void emit_fn(FILE *f, fn_t *w, uint32_t entry, stats_t *st) {
                 emit_slots(f, slot, e.nop, st);
                 if (e.kind == 'r') fprintf(f, "\t\tmpe_return(m, t_); return;\n");
                 else if (e.kind == 'i') fprintf(f, "\t\tmpe_rti(m); return;\n");
-                else if (e.reg >= 0) fprintf(f, "\t\tmpe_jump(m, t_); return;\n");
+                else if (e.reg >= 0) { fprintf(f, "\t\tjt_ = t_; goto J_;\n"); jumps = 1; }   /* a switch, or out */
                 else if (has(w, e.target)) fprintf(f, e.target <= a ? "\t\tMPE_POLL(m); goto L_%08x;\n" : "\t\tgoto L_%08x;\n", e.target);   /* interrupts land on back-edges */
                 else fprintf(f, "\t\tmpe_jump(m, 0x%08xu); return;\n", e.target);
             }
@@ -340,6 +359,13 @@ static void emit_fn(FILE *f, fn_t *w, uint32_t entry, stats_t *st) {
         fprintf(f, "\t}\n");
         if (falls && !(i + 1 < w->nlist && w->list[i + 1] == p.next))
             fprintf(f, has(w, p.next) ? "\tgoto L_%08x;\n" : "\tmpe_jump(m, 0x%08xu); return;\n", p.next);
+    }
+    /* jmp (rN): one of this function's own labels (a switch through a table
+     * loaded at run time), else out of the function */
+    if (jumps) {
+        fprintf(f, "J_:\n\tswitch (jt_) {\n");
+        for (int j = 0; j < w->nlist; j++) fprintf(f, "\tcase 0x%08xu: MPE_POLL(m); goto L_%08x;\n", w->list[j], w->list[j]);
+        fprintf(f, "\t}\n\tmpe_jump(m, jt_); return;\n");
     }
     fprintf(f, "}\n\n");
     clear(w);
@@ -352,6 +378,7 @@ int mpe_emit(const mpe_unit_in_t *u, int nu, const char *outdir, int nfiles) {
     FILE *f = NULL;
     long long total = 0, done = 0;
     for (int k = 0; k < nu; k++) total += u[k].flow.nfuncs;
+    units = u; nunits = nu;
     int k = 0, i = 0;
     for (int n = 0; n < nfiles; n++) {      /* a fixed file count, so build systems know the outputs */
         snprintf(path, sizeof path, "%s/code_%03d.c", outdir, n);
@@ -361,9 +388,10 @@ int mpe_emit(const mpe_unit_in_t *u, int nu, const char *outdir, int nfiles) {
             while (i >= u[k].flow.nfuncs) { i = 0; k++; }
             if (w.img != &u[k].img) {           /* next unit */
                 for (int s = 0; s < NUON_MAX_SECTS; s++) { free(w.seen[s]); w.seen[s] = NULL; }
-                w.img = &u[k].img; w.flow = &u[k].flow; pfx = u[k].prefix;
+                w.img = &u[k].img; w.flow = &u[k].flow; pfx = u[k].prefix; cur = k;
             }
-            emit_fn(f, &w, u[k].flow.funcs[i], &st);
+            emit_fn(f, &w, u[k].flow.funcs[i], &st, 0);
+            if (k && i + 1 == u[k].flow.nfuncs) emit_fn(f, &w, 0, &st, 1);
         }
         fclose(f);
     }
@@ -372,6 +400,7 @@ int mpe_emit(const mpe_unit_in_t *u, int nu, const char *outdir, int nfiles) {
     fprintf(f, "/* generated by mperecomp emit */\n#include \"mpe_rt.h\"\n");
     for (k = 0; k < nu; k++)
         for (i = 0; i < u[k].flow.nfuncs; i++) fprintf(f, "void f_%s%08x(mpe_t *m);\n", u[k].prefix, u[k].flow.funcs[i]);
+    for (k = 1; k < nu; k++) fprintf(f, "void f_%sany(mpe_t *m);\n", u[k].prefix);
     fclose(f);
     snprintf(path, sizeof path, "%s/funcs.c", outdir);
     if (!(f = fopen(path, "w"))) return -1;
@@ -383,8 +412,8 @@ int mpe_emit(const mpe_unit_in_t *u, int nu, const char *outdir, int nfiles) {
     }
     fprintf(f, "const mpe_unit_t mpe_units[] = {\n");
     for (k = 0; k < nu; k++)
-        fprintf(f, "\t{\"%s\", funcs_%d, %d, 0x%08xu, 0x%08xu, 0x%08xu, 0x%08xu},\n", u[k].name, k, u[k].flow.nfuncs,
-                u[k].img.entry, u[k].src, u[k].size, u[k].img.sect[0].vaddr);
+        fprintf(f, "\t{\"%s\", funcs_%d, %d, 0x%08xu, 0x%08xu, 0x%08xu, 0x%08xu, %s%s%s},\n", u[k].name, k, u[k].flow.nfuncs,
+                u[k].img.entry, u[k].src, u[k].size, u[k].img.sect[0].vaddr, k ? "f_" : "NULL", k ? u[k].prefix : "", k ? "any" : "");
     fprintf(f, "};\nconst int mpe_nunits = %d;\n", nu);
     fclose(f);
     qsort(shapes, nshapes, sizeof *shapes, by_count);

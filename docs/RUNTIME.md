@@ -79,6 +79,14 @@ holds it; overlays at the same address never seed each other.
 `BLOBTABS` reads a table of `count` (src, size) pairs from the program and
 makes one unit per distinct `src`, all loaded and entered at `vaddr`
 (Ballistic keeps 170 rasteriser variants that way).
+A COFF code section whose `vaddr` differs from its `paddr` is such a blob
+already: the section is stored at `paddr` and the program copies it out, so
+each becomes a unit without a `BLOBS` line. Where units overlap at different
+addresses (a resident whose tail is overlay space), a call into the shared
+part dispatches at run time, and the resident's entries seed each overlay
+that holds the same bytes there. A jump into the middle of a helper unit's
+function, which C cannot enter, runs `f_<unit>_any`: the whole unit as one
+function behind a `switch`.
 
 Each MPE is a host thread. A shadow return stack (`MPE_ENTER`/`MPE_LEAVE`)
 lets `rts` and `jmp` return through C; any other jump goes to a trampoline.
@@ -88,7 +96,9 @@ the BIOS owns interrupts: a clock thread raises video (60 Hz) and timer 0
 (200 Hz), and handlers set with `IntSetVector` run from there, comm
 handlers getting `(id, comminfo, 0, 0, p0..p3)`. Packets to MPE 0 while no
 code runs there go to a small MiniBIOS: `$c0` copies code or data into MPE
-0, `$af` is answered.
+0, `$af` is answered. User code on MPE 0 finds the MiniBIOS jump table
+below its `intvec1` (`MINIcommrecv` at -8, `-query` at -12, `-send` at -16);
+packets with comminfo `$80`-`$ff` stay with the MiniBIOS.
 
 ## DMA and video
 
@@ -129,6 +139,8 @@ Button bits (`MPE_PAD`): A 4000, B 0008, Start 2000, Nuon 1000, d-pad right
 
 ## Not yet
 
+- Tempest 3000 runs its intro and attract mode, but the frame is covered in
+  green stripes (a display or pixel-format mismatch).
 - Ballistic draws copies of a glass-sphere sprite, in one horizontal band,
   that are never erased (also over the How to Play panel).
 - Audio (the MiniBIOS audio code is loaded, not run), chained and backward pixel DMA, the OSD channel.

@@ -1,3 +1,4 @@
+#include <ctype.h>
 /* mperecomp - NUON (VM Labs MPE) static-recompiler driver.
  *
  * Subcommands:
@@ -74,8 +75,8 @@ int main(int argc, char **argv) {
         printf("\nCOFF        : %zu bytes, flags 0x%04x\nentry       : 0x%08x\n", img.coff_size, img.flags, img.entry);
         printf("sections    :\n");
         for (int i = 0; i < img.nsects; i++)
-            printf("  %-8s vaddr 0x%08x size 0x%08x%s\n", img.sect[i].name, img.sect[i].vaddr,
-                   img.sect[i].size, img.sect[i].file_off ? "" : " (no file data)");
+            printf("  %-8s vaddr 0x%08x paddr 0x%08x size 0x%08x flags 0x%x%s\n", img.sect[i].name, img.sect[i].vaddr, img.sect[i].paddr,
+                   img.sect[i].size, img.sect[i].flags, img.sect[i].file_off ? "" : " (no file data)");
         return 0;
     }
     if (strcmp(argv[1], "extract") == 0 && argc >= 4) {
@@ -104,6 +105,22 @@ int main(int argc, char **argv) {
         static uint32_t *seeds[MAXU]; static int nseeds[MAXU], grew[MAXU];
         u[0] = (mpe_unit_in_t){"program", "", img};
         int nu = 1;
+        /* A code section linked to run somewhere other than where it is
+         * stored (vaddr != paddr) is MPE overlay code the program copies
+         * out itself: give it its own unit, and keep it out of the program's. */
+        for (int s = 0; s < img.nsects; s++) {
+            const coff_sect_t *c = &img.sect[s];
+            if (!c->file_off || c->vaddr == c->paddr) continue;
+            u[0].img.sect[s].file_off = 0;
+            if (!(c->flags & 0x20) || nu == MAXU) continue;
+            mpe_unit_in_t *bu = &u[nu];
+            snprintf(names[nu], sizeof names[0], "%.8s", c->name);
+            for (char *q = names[nu]; *q; q++) if (!isalnum((unsigned char)*q)) *q = '_';
+            bu->name = names[nu]; bu->prefix = strcat(strcpy(malloc(48), names[nu]), "_");
+            bu->src = c->paddr; bu->size = c->size;
+            bu->img = img; bu->img.nsects = 1; bu->img.entry = c->vaddr; bu->img.sect[0] = *c;
+            nu++;
+        }
         for (int i = 4; i + 1 < argc; i += 2) {
             char nm[32]; unsigned a, b, c, d, e;
             uint32_t list[2 * MAXU]; int nl = 0;
@@ -163,11 +180,21 @@ int main(int argc, char **argv) {
         for (int again = nu > 1; again; ) {
             again = 0;
             memset(grew, 0, sizeof grew);
+            /* and a unit's own entry points in the part another unit (at
+             * another address) overlays, where both hold the same code: the
+             * library header Tempest 3000 links into a resident and into
+             * each overlay that replaces its tail. */
             for (int j = 0; j < nu; j++)
-                for (int x = 0; x < u[j].flow.next; x++)
+                for (int x = 0; x < u[j].flow.next + u[j].flow.nfuncs; x++)
                     for (int k = 1; k < nu; k++) {   /* the program's own discovery is already complete */
-                        uint32_t t = u[j].flow.ext[x];
+                        uint32_t t = x < u[j].flow.next ? u[j].flow.ext[x] : u[j].flow.funcs[x - u[j].flow.next];
                         if (k == j || u[k].img.sect[0].vaddr == u[j].img.sect[0].vaddr || mpe_sect_of(&u[k].img, t) < 0) continue;
+                        if (x >= u[j].flow.next) {
+                            const coff_sect_t *sj = &u[j].img.sect[0], *sk = &u[k].img.sect[0];
+                            uint32_t n = 16;
+                            if (t - sj->vaddr + n > sj->size || t - sk->vaddr + n > sk->size ||
+                                memcmp(img.coff + sj->file_off + (t - sj->vaddr), img.coff + sk->file_off + (t - sk->vaddr), n)) continue;
+                        }
                         int known = 0;
                         for (int y = 0; y < nseeds[k]; y++) known |= seeds[k][y] == t;
                         if (known) continue;
