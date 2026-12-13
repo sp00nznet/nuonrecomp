@@ -147,7 +147,7 @@ static void ctl_wr(mpe_t *m, uint32_t a, uint32_t v) {
 }
 
 static void unmapped(mpe_t *m, uint32_t a) {
-    if (m->unmapped++ < 16) fprintf(stderr, "mpe: unmapped access at 0x%08x\n", a);
+    if (m->unmapped++ < 16) fprintf(stderr, "mpe: unmapped access at 0x%08x on MPE %d (packet %08x, returns to %08x)\n", a, m->id, m->pc, m->rsp ? m->rstack[(m->rsp - 1) & 255] : 0);
 }
 
 uint32_t mpe_rd32(mpe_t *m, const mpe_regs_t *o, uint32_t a) {

@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Added
+- `MPE_RECORD=dir` (with `MPE_RECORD_FROM`/`_TO`) writes every frame as a
+  bitmap, for clips.
+- `MPE_TRACK_PC`: build with it and unmapped accesses name the packet.
 - Controller input: slot 1 of the BIOS controller array from the keyboard,
   or scripted per field with `MPE_PAD`.
 - `--blobtab name:table:count:vaddr` (CMake `BLOBTABS`): one unit per entry
@@ -55,6 +58,12 @@
   after a `jsr` whose delay slot holds a branch.
 
 ### Fixed
+- Display colour: black is Y = 0 (no studio offset) and 16-bit pixels
+  expand to the centre of each step. Ballistic's frames had a green cast;
+  they now match its RGB render target.
+- Absolute `ld_w` addresses and the 8-byte `st_s #imm,addr` form, both of
+  which the disassembler prints as `??register`, are decoded from the
+  instruction bits (layouts measured with llama).
 - Pixel loads sign-extend chroma only when chnorm is set (arch.pdf, pixel
   data types); before, red and blue above half went negative and Ballistic's
   balls were all green.

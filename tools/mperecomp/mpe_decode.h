@@ -43,6 +43,7 @@ typedef struct {
     uint8_t len;
     uint8_t ends;                 /* closes its packet */
     uint8_t dec;                  /* RCU side effects: bit 0 dec rc0, bit 1 dec rc1 */
+    uint64_t raw;                 /* the instruction word(s), first halfword highest */
     int64_t val[4];               /* numeric operand values (absolute for pcrel); for names, the raw field */
     const char *name[4];          /* operand text for named operands */
 } mpe_insn_t;

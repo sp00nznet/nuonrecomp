@@ -90,6 +90,7 @@ int mpe_decode(const uint8_t *p, size_t avail, uint32_t addr, uint32_t pkt, mpe_
         if (!ok) continue;
         out->form = f;
         out->addr = addr;
+        out->raw = w;
         out->len = f->len;
         out->ends = (uint8_t)ends_packet(p, f->len);
         /* RCU ops (0x74-0x7B, bit 15 aside) carry two decrement flags in

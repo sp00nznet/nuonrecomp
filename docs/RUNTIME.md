@@ -103,6 +103,7 @@ ZZZ = 7 (pixel only) the MPE side holds the pixels alone. `VidConfig`,
 |---|---|
 | `MPE_HEADLESS=1` | no window |
 | `MPE_SHOT=f.bmp`, `MPE_SHOT_AT=n` | write the frame at field n (default 600) |
+| `MPE_RECORD=dir`, `MPE_RECORD_FROM=n`, `MPE_RECORD_TO=n` | every frame in that field range as `dir/NNNNNN.bmp` |
 | `MPE_PAD=600:2000,630:0` | from field 600 hold buttons `2000` (hex), from 630 none |
 | `MPE_TRACE=1` | log BIOS calls |
 | `MPE_DEBUG=1` | other MPEs' calls, where MPE 3 is every 2 s, state at a trap |
@@ -128,8 +129,8 @@ Button bits (`MPE_PAD`): A 4000, B 0008, Start 2000, Nuon 1000, d-pad right
 
 ## Not yet
 
-- A row of four tube-like blocks across Ballistic's level 1 screen: not yet
-  known whether the real game draws them.
+- Ballistic draws copies of a glass-sphere sprite, in one horizontal band,
+  that are never erased (also over the How to Play panel).
 - Audio (the MiniBIOS audio code is loaded, not run), chained and backward pixel DMA, the OSD channel.
 - Load and multiply latency: results land at once. The manual's packing
   rules forbid code that could tell the difference.

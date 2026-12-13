@@ -40,6 +40,7 @@ typedef struct mpe {
     int id;                          /* MPE number = comm bus id */
     const mpe_unit_t *unit;          /* the code it was started with */
     struct { uint32_t vaddr, size, src; } loads[16];   /* what was copied into local memory, from where */
+    uint32_t pc;                     /* last packet, with MPE_TRACK_PC */
     uint32_t rstack[256]; int rsp;   /* return addresses of the calls in progress */
     uint32_t jump;                   /* a jump out of a function, run at the nearest call site */
     volatile int running;
@@ -60,6 +61,12 @@ extern mpe_t *mpe_all[MPE_COUNT];
 #define MPE_CTL_UNKNOWN  0xFFFFFFFFu
 
 /* Every packet reads the state as it was when the packet started. */
+/* MPE_TRACK_PC: keep the packet address in m->pc, for fault reports */
+#ifdef MPE_TRACK_PC
+#define MPE_PC(a) (m->pc = (a))
+#else
+#define MPE_PC(a) ((void)0)
+#endif
 #define MPE_SNAP mpe_regs_t o_ = m->g; const mpe_regs_t *o = &o_; (void)o
 /* A one-instruction packet cannot race itself: read the live state. Every op
  * reads all of its sources before writing. */
