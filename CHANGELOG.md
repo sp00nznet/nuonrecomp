@@ -50,6 +50,7 @@
   after a `jsr` whose delay slot holds a branch.
 
 ### Fixed
+- Hex shift operands such as `>>#$0e` (used by `dotp`) were parsed as decimal 0, which overflowed Ballistic's colour pass.
 - A branch in the delay slots of a taken `jsr` ended the walk; a taken
   branch ignores branches in its slots (arch.pdf), so the return point is
   now walked.
