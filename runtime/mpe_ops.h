@@ -120,6 +120,9 @@ static inline void logic_(mpe_t *m, int d, uint32_t r) {
 #define op_ftst_iSr(m, o, n, j, k)  logic_(m, -1, lshv(n, sx6(R(j))) & R(k))
 #define op_ftst_rsr(m, o, i, s, k)  logic_(m, -1, lshv(R(i), s) & R(k))
 #define op_and_rQr(m, o, i, j, k)   logic_(m, k, rotv(R(i), (int)R(j)) & R(k))
+#define op_or_rQr(m, o, i, j, k)    logic_(m, k, rotv(R(i), (int)R(j)) | R(k))
+#define op_eor_rQr(m, o, i, j, k)   logic_(m, k, rotv(R(i), (int)R(j)) ^ R(k))
+#define op_cmp_rsr(m, o, i, s, k)   sub_(m, -1, R(k), ashv(R(i), s))
 #define op_cmp_isr(m, o, n, s, k)   sub_(m, -1, R(k), ashv(n, s))
 #define op_ftst_ir(m, o, n, j)      logic_(m, -1, (n) & R(j))
 #define op_ftst_iRr(m, o, n, q, j)  logic_(m, -1, rotv(n, q) & R(j))
@@ -231,6 +234,7 @@ static inline void mulv_(mpe_t *m, const mpe_regs_t *o, const uint32_t *a, int a
 #define op_mul_sv_rvsv(m, o, i, j, s, k) mulv_(m, o, &R(i), 0, j, SV_SHL(s), k, 4)
 #define op_mul_sv_vvsv(m, o, i, j, s, k) mulv_(m, o, &R(4 * (i)), 1, j, SV_SHL(s), k, 4)
 #define op_mul_sv_kvsv(m, o, a, j, s, k) do { uint32_t x_ = mpe_rd32(m, o, a); mulv_(m, o, &x_, 0, j, SV_SHL(s), k, 4); } while (0)
+#define op_mul_p_vvsv(m, o, i, j, s, k) mulv_(m, o, &R(4 * (i)), 1, j, SV_SHL(s), k, 3)
 #define op_mul_p_kvsv(m, o, a, j, s, k)  do { uint32_t x_ = mpe_rd32(m, o, a); mulv_(m, o, &x_, 0, j, SV_SHL(s), k, 3); } while (0)
 #define op_mul_p_rvVv(m, o, i, j, d, k)  mulv_(m, o, &R(i), 0, j, SVSHIFT_SHL(o), k, 3)
 #define op_mul_sv_rvVv(m, o, i, j, d, k) mulv_(m, o, &R(i), 0, j, SVSHIFT_SHL(o), k, 4)
@@ -359,6 +363,15 @@ static inline void op_range_k(mpe_t *m, const mpe_regs_t *o, uint32_t a) {
     m->g.cc = (o->cc & ~(uint32_t)(CC_MODGE | CC_MODMI)) | (i < 0 ? CC_MODMI : 0) | (i >= r ? CC_MODGE : 0);
 }
 #define op_range_k op_range_k
+/* modulo rI: wrap the integer part of the index into [0, range), keeping the
+ * fraction (the same range field range rI tests) */
+static inline void op_modulo_k(mpe_t *m, const mpe_regs_t *o, uint32_t a) {
+    uint32_t idx = mpe_rd32(m, o, a), rng = mpe_rd32(m, o, (a & ~0x70u) == 0x20500200u ? 0x20500220u : 0x20500270u);
+    int32_t i = (int32_t)idx >> 16, r = (int32_t)((a & 0x10) ? rng & 0x3FF : rng >> 16 & 0x3FF);
+    if (r) { i %= r; if (i < 0) i += r; }
+    mpe_wr32(m, a, (uint32_t)i << 16 | (idx & 0xFFFFu));
+}
+#define op_modulo_k op_modulo_k
 #define op_breakpoint_(m, o)      ((void)0)
 #define op_halt_(m, o)            mpe_halt(m)
 static inline void op_dec_rc0(mpe_t *m, const mpe_regs_t *o) {
@@ -371,6 +384,7 @@ static inline void op_dec_rc1(mpe_t *m, const mpe_regs_t *o) {
     setf(m, CC_C1Z, m->g.rc1 ? 0 : CC_C1Z);
 }
 #define op_dec_rc1 op_dec_rc1
+#define op_dec_(m, o)             ((void)0)   /* dec with no counter selected */
 
 #include "mpe_pixel.h"
 

@@ -54,6 +54,7 @@ Not yet: audio. See
 |---|---|---|---|---|
 | Ballistic | yes | **100%** of code | builds | **in game**: menus, Panic Mode level 1 (no audio) |
 | Tempest 3000 | yes (66 sections) | **100%** of code | builds | intro and attract mode run; display has green stripes |
+| Space Invaders XL | yes | not measured | builds | **in game**: title, menu and a game of Space Invaders play; some menu letters flicker out |
 | Homebrew `NUON.CD` (Breakout) | yes | - | - | - |
 
 **Conformance.** `tools/oracle/score.py` decodes the packet that starts at

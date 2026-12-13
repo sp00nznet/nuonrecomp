@@ -20,6 +20,8 @@
   operands; `sub_p`; `st_pz (rN)`; shifts and rotates by a register in
   `and`/`or`/`eor`/`ftst`/`bits`; `cmp #n,>>#m`; scalar and small-vector
   loads and stores through `(xy)`/`(uv)`.
+- Space Invaders XL forms: `modulo rN`, a bare `dec`, `cmp rN,>>#n`,
+  `mul_p` with a vector multiplier, `or`/`eor` with a register rotate.
 - `mperecomp info` prints each section's paddr and flags. Traps always print
   the calls in progress, the loads and (with `MPE_TRACK_PC`) the last PC.
 - `MPE_RECORD=dir` (with `MPE_RECORD_FROM`/`_TO`) writes every frame as a
@@ -77,6 +79,9 @@
   after a `jsr` whose delay slot holds a branch.
 
 ### Fixed
+- Zero fill between functions (it decodes as `add r0,r0`) is padding: the
+  function that follows starts after it, so a handler reached only through
+  a pointer is found at its real entry (Space Invaders XL's comm handler).
 - Sections load at their paddr (where an overlay is stored), not their vaddr.
 - A load into the middle of an earlier one keeps that one's tail; only
   instruction-RAM loads are tracked, so data loads no longer evict code.
