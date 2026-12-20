@@ -4,15 +4,26 @@
 
 NUON is a DVD-player-with-a-game-console-inside: one chip with four VLIW
 *Media Processing Elements* (MPEs), each issuing packets of up to five
-instructions per clock. Eight retail games shipped. `nuonrecomp` aims to turn
-their MPE code into native C the way [lynxrecomp](https://github.com/sp00nznet/lynxrecomp),
-[snesrecomp](https://github.com/sp00nznet/snesrecomp), [ps3recomp](https://github.com/sp00nznet/ps3recomp)
-and [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) do for theirs, and
-follows their shared house style: one toolkit repo, one repo per game that
-pulls the toolkit in as a submodule.
+instructions per clock. Eight retail games shipped. `nuonrecomp` turns their
+MPE machine code into native C, and runs it with a high-level BIOS, the way
+[lynxrecomp](https://github.com/sp00nznet/lynxrecomp),
+[snesrecomp](https://github.com/sp00nznet/snesrecomp),
+[ps3recomp](https://github.com/sp00nznet/ps3recomp) and
+[xboxrecomp](https://github.com/sp00nznet/xboxrecomp) do for theirs: one
+toolkit repo, one repo per game that pulls the toolkit in as a submodule.
 
-- [`ballistic-nuon-recomp`](https://github.com/sp00nznet/ballistic-nuon-recomp)
-  — *Ballistic* (2000), the first title.
+![Space Invaders XL, recompiled from its NUON disc](docs/screenshots/hero.gif)
+
+## Games
+
+| Game | Repo | Runs |
+|---|---|---|
+| *Ballistic* (2000) | [ballistic-nuon-recomp](https://github.com/sp00nznet/ballistic-nuon-recomp) | **in game**: menus, Panic Mode level 1 |
+| *Space Invaders XL* (2001) | [spaceinvadersxl-nuon-recomp](https://github.com/sp00nznet/spaceinvadersxl-nuon-recomp) | **in game**: title, menu, a game of Space Invaders |
+| *Tempest 3000* (2000) | not yet | intro and title; past them the display is striped |
+
+To play one, start at its repo: each has a one-click `Setup.cmd` that builds
+everything from your own disc image.
 
 > **No game data here, and no generated code.** Discs, `nuon.run` files and
 > anything recompiled from them stay on your machine in gitignored folders.
@@ -36,15 +47,17 @@ pulls the toolkit in as a submodule.
 
 - **Function discovery.** `mperecomp funcs` walks control flow from the
   entry, from every function prologue and through jump tables, resolving
-  calls through registers from `mv_s` constants. Ballistic: 965 functions.
+  calls through registers from `mv_s` constants. COFF overlay sections (code
+  linked for MPE-local memory but stored in main RAM) become units of their
+  own, so a title needs no game-specific options.
 
 - **Emitter and runtime.** `mperecomp emit` writes C, one function per
   routine, and CMake's `nuon_recomp()` builds it with `runtime/`. Recompiled
   Ballistic builds in under a minute and runs from the disc image through a
   high-level BIOS on all four MPEs: the program on MPE 3, its renderer and
   overlays on MPEs 1 and 2, talking over the comm bus, with interrupts and
-  pixel DMA. It shows its title screen, takes pad input from the keyboard
-  (or a scripted `MPE_PAD`), and plays Panic Mode: level 1, scoring.
+  pixel DMA. Three retail titles run (see Games), with pad input from the
+  keyboard or a scripted `MPE_PAD`, and every frame can be recorded.
   ([docs/RUNTIME.md](docs/RUNTIME.md))
 
 Not yet: audio. See
@@ -53,8 +66,8 @@ Not yet: audio. See
 | Title | `info` / `extract` | Decode | Recompile | Runs |
 |---|---|---|---|---|
 | Ballistic | yes | **100%** of code | builds | **in game**: menus, Panic Mode level 1 (no audio) |
-| Tempest 3000 | yes (66 sections) | **100%** of code | builds | intro and attract mode run; display has green stripes |
-| Space Invaders XL | yes | not measured | builds | **in game**: title, menu and a game of Space Invaders play; some menu letters flicker out |
+| Tempest 3000 | yes (66 sections) | **100%** of code | builds | intro and title; past them the display is striped |
+| Space Invaders XL | yes (214 sections) | not measured | builds | **in game**: title, menu and a game of Space Invaders play; some menu letters flicker out |
 | Homebrew `NUON.CD` (Breakout) | yes | - | - | - |
 
 **Conformance.** `tools/oracle/score.py` decodes the packet that starts at
@@ -73,6 +86,17 @@ Each section is scored from its own one-section COFF, so overlays that share
 an address are compared byte for byte.
 
 Unit tests (no game data): `test_image`, `test_decode`.
+
+## Screenshots
+
+Recorded by the recompiled games (`MPE_RECORD`).
+
+| | |
+|---|---|
+| ![Ballistic, Panic Mode level 1](docs/screenshots/ballistic-level1.png) | ![Ballistic, title](docs/screenshots/ballistic-title.png) |
+| ![Space Invaders XL, in game](docs/screenshots/spaceinvadersxl-game.png) | ![Space Invaders XL, main menu](docs/screenshots/spaceinvadersxl-menu.png) |
+
+![Tempest 3000, title](docs/screenshots/tempest3000-title.png)
 
 ## Getting Started
 
@@ -136,10 +160,29 @@ re-measuring does.
 
 ## Building from source
 
-See Getting Started step 2. A game repo builds this via `add_subdirectory`.
+See Getting Started step 2. A game repo builds this via `add_subdirectory`
+and recompiles its title with one CMake call:
+
+```cmake
+add_subdirectory(nuonrecomp)
+nuon_recomp(mygame ${CMAKE_CURRENT_SOURCE_DIR}/work/mygame.cof)
+```
+
+## Documentation
+
+- [docs/FORMATS.md](docs/FORMATS.md): disc images, `nuon.run`, the Bles wrapper, the MPE COFF
+- [docs/ENCODING.md](docs/ENCODING.md): the instruction encoding and how it was measured
+- [docs/RUNTIME.md](docs/RUNTIME.md): the runtime, the BIOS, video, input, recording, what's not done
+- [ROADMAP.md](ROADMAP.md), [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md)
+
+## Contributors
+
+See **[CONTRIBUTORS.md](CONTRIBUTORS.md)**.
 
 ## License
 
 MIT, see [LICENSE](LICENSE). Formats and encodings were measured from disc
 images and from SDK tools run as black boxes; no SDK source, headers or
-copyleft emulator code were used.
+copyleft emulator code were used. The games belong to their rights holders;
+none of their files, and nothing generated from them, is in this repository
+([NOTICE.md](NOTICE.md)).
