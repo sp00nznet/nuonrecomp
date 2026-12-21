@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include "flow.h"
 #include "mpe_decode.h"
 
 static int fails;
@@ -22,7 +23,33 @@ static void check(const char *hex, const char *want, int want_len, int want_ends
     }
 }
 
+/* Assembled by the SDK's llama at vaddr 0:
+ *   mv_s #$40,r2 / jsr (r2),nop / cmp #0,r0 / bra ne,skip,nop / rts nop
+ *   skip: rts nop   ...nops...   $40: rts nop
+ * Discovery must resolve the call through r2 and follow the branch. */
+static void check_flow(void) {
+    static uint8_t code[4 + 0x42];
+    const uint8_t prog[] = {0x94,0x40,0xb6,0x02, 0x92,0x22,0xbf,0x00, 0x20,0x00,
+                            0x90,0x03,0xb8,0x00, 0xf2,0x31, 0xf2,0x31};
+    for (int i = 4; i < (int)sizeof code; i += 2) code[i] = 0x81;     /* nop, ends */
+    memcpy(code + 4, prog, sizeof prog);
+    code[4 + 0x40] = 0xf2; code[4 + 0x41] = 0x31;
+    nuon_image_t img = {0};
+    img.nsects = 1; img.coff = code; img.coff_size = sizeof code; img.entry = 0;
+    img.sect[0].vaddr = 0; img.sect[0].size = 0x42; img.sect[0].file_off = 4; img.sect[0].flags = 0x20;
+    mpe_flow_t f;
+    mpe_flow(&img, 0, &f);
+    if (f.nfuncs != 2 || f.funcs[0] != 0 || f.funcs[1] != 0x40 || f.code_bytes != 20 || f.indirect) {
+        printf("FAIL flow: %d funcs, %u code bytes, %d indirect\n", f.nfuncs, f.code_bytes, f.indirect);
+        fails++;
+    }
+    mpe_flow_free(&f);
+}
+
 int main(void) {
+    check_flow();
+    check("9400b28a", "ld_s odmactl,r0", 4, 1);         /* control-register field */
+    check("9400b288", "ld_s r16,r0", 4, 1);             /* same field reaching the register file */
     check("0000", "add r0,r0", 2, 1);                   /* 16-bit ALU: always ends */
     check("0022", "add r1,r2", 2, 1);
     check("40c5", "mul r5,r6", 2, 0);                   /* 0x4000 group: bit 15 = end */

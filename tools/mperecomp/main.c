@@ -15,6 +15,7 @@
 #include <string.h>
 #include "image.h"
 #include "mpe_decode.h"
+#include "flow.h"
 
 static uint8_t *read_range(FILE *f, uint64_t off, size_t n) {
     uint8_t *b = malloc(n ? n : 1);
@@ -49,7 +50,8 @@ static uint8_t *load_exe(const char *path, size_t *len, const char **from) {
 static int usage(void) {
     fprintf(stderr, "usage: mperecomp info <disc.iso|NUON.CD|nuon.run|app.cof>\n"
                     "       mperecomp extract <disc.iso|NUON.CD|nuon.run> <out.cof>\n"
-                    "       mperecomp dis <file> [addr] [bytes] [--each]\n");
+                    "       mperecomp dis <file> [addr] [bytes] [--each]\n"
+                    "       mperecomp funcs <file> [--list]\n");
     return 2;
 }
 
@@ -77,6 +79,16 @@ int main(int argc, char **argv) {
         if (!o || fwrite(img.coff, 1, img.coff_size, o) != img.coff_size) { fprintf(stderr, "mperecomp: cannot write %s\n", argv[3]); return 1; }
         fclose(o);
         printf("wrote %s (%zu bytes, entry 0x%08x)\n", argv[3], img.coff_size, img.entry);
+        return 0;
+    }
+    if (strcmp(argv[1], "funcs") == 0) {
+        mpe_flow_t f;
+        mpe_flow(&img, img.entry, &f);
+        if (argc >= 4 && strcmp(argv[3], "--list") == 0)
+            for (int i = 0; i < f.nfuncs; i++) printf("%08x\n", f.funcs[i]);
+        printf("%d functions, %u of %u bytes reached as code (%.1f%%), %d unresolved indirect, %d calls outside the image\n",
+               f.nfuncs, f.code_bytes, f.sect_bytes, 100.0 * f.code_bytes / (f.sect_bytes ? f.sect_bytes : 1), f.indirect, f.outside);
+        mpe_flow_free(&f);
         return 0;
     }
     if (strcmp(argv[1], "dis") == 0) {

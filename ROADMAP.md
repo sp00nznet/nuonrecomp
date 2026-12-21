@@ -2,15 +2,14 @@
 
 ## Next
 
-1. **Decoder: control-register operands.** `ld_s`/`st_s`/`ld_sv`/... take a
-   control-register address field that prints as a name (`odmactl`,
-   `commrecv`) or `??register`. The generator handles it only where a seed
-   used that register, which is why Tempest 3000 sits at 86% while Ballistic
-   is at 100%. Fix: enumerate name fields in full (up to 16 bits) and key
-   forms without the head byte. Then a Tempest seeding round, and a netlab
-   recipe that runs `score.py --min` so a drop fails the run.
-2. **Function discovery** on Ballistic's `sysram`: entry, `jsr` targets,
-   delay-slot-aware control flow (two delay packets after every ECU op).
+1. **Function discovery: table-called leaves.** `mperecomp funcs` follows
+   control flow from the entry and from every `ld_s rz` prologue, resolving
+   `jsr (rN)` through `mv_s` constants. Ballistic: 858 functions, about 92%
+   of its code region. Leaf functions reached only through pointer tables
+   are still missed; scan data for pointers into code. Overlay sections that
+   share addresses are only walked for the first one.
+2. **netlab recipe** running `score.py --min` on both titles so a decoder
+   drop fails the run.
 3. **Emitter**: one C function per routine, packets lowered in parallel
    (read all sources, then write all results), delay slots made explicit.
 4. **Runtime**: MPE register file and control registers, local RAM/ROM, main

@@ -10,6 +10,15 @@
   form measurement), `gen_tables.py` (field inference, C table), `score.py`
   (conformance harness over every halfword of a title's code).
 - `test_decode` unit test.
+- `mperecomp funcs`: function discovery (control flow from the entry and
+  from `ld_s rz` prologues, delay slots, `jsr (rN)` resolved through `mv_s`
+  constants).
+
+### Fixed
+- Control-register operands: fields that print a name, `??register`, `rN`
+  or `vN` are now one enumerated field. Tempest 3000 decodes at 100%.
+- `score.py` scores each section from its own file; overlays sharing an
+  address were being compared against the wrong bytes.
 
 ## [0.1.0] - 2026-12-12
 

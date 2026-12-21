@@ -34,13 +34,18 @@ pulls the toolkit in as a submodule.
   disassembler and assembler, run as black boxes, and infers every form's
   opcode bits and operand fields. ([docs/ENCODING.md](docs/ENCODING.md))
 
-Not yet: function discovery, the C emitter, the runtime (four MPEs, comm bus,
+- **Function discovery.** `mperecomp funcs` walks control flow from the
+  entry and from every function prologue, resolving calls through registers
+  from `mv_s` constants. Ballistic: 858 functions, about 92% of its code
+  region.
+
+Not yet: the C emitter, the runtime (four MPEs, comm bus,
 DMA, video/audio, BIOS calls). See [ROADMAP.md](ROADMAP.md).
 
 | Title | `info` / `extract` | Decode | Recompile | Runs |
 |---|---|---|---|---|
 | Ballistic | yes | **100%** of code | - | - |
-| Tempest 3000 | yes (66 sections) | 86% of code (unseeded) | - | - |
+| Tempest 3000 | yes (66 sections) | **100%** of code | - | - |
 | Homebrew `NUON.CD` (Breakout) | yes | - | - | - |
 
 **Conformance.** `tools/oracle/score.py` decodes the packet that starts at
@@ -51,11 +56,12 @@ disassembly of code instead:
 | Corpus | Mode | Packets matching |
 |---|---|---|
 | Ballistic `sysram` | `--linear` (code as executed) | 119,525 / 119,525 (100%) |
-| Ballistic `sysram` | every halfword (stress) | 1,543,755 / 1,559,000 (99.02%) |
-| Tempest 3000, all sections | `--linear` | 103,740 / 120,497 (86.09%) |
+| Ballistic `sysram` | every halfword (stress) | 1,543,959 / 1,559,000 (99.04%) |
+| Tempest 3000, all sections | `--linear` | 122,148 / 122,148 (100%) |
+| Tempest 3000, all sections | every halfword (stress) | 2,076,124 / 2,097,056 (99.00%) |
 
-Tempest's gap is control-register operands that Ballistic never uses; see
-ROADMAP.md.
+Each section is scored from its own one-section COFF, so overlays that share
+an address are compared byte for byte.
 
 Unit tests (no game data): `test_image`, `test_decode`.
 
