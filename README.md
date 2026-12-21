@@ -47,12 +47,12 @@ pulls the toolkit in as a submodule.
   (or a scripted `MPE_PAD`), and plays Panic Mode: level 1, scoring.
   ([docs/RUNTIME.md](docs/RUNTIME.md))
 
-Not yet: some sprites draw wrong, audio. See
+Not yet: audio. See
 [ROADMAP.md](ROADMAP.md).
 
 | Title | `info` / `extract` | Decode | Recompile | Runs |
 |---|---|---|---|---|
-| Ballistic | yes | **100%** of code | builds | **in game**: menus, Panic Mode level 1 (some sprites wrong, no audio) |
+| Ballistic | yes | **100%** of code | builds | **in game**: menus, Panic Mode level 1 (no audio) |
 | Tempest 3000 | yes (66 sections) | **100%** of code | - | - |
 | Homebrew `NUON.CD` (Breakout) | yes | - | - | - |
 

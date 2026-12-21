@@ -298,12 +298,21 @@ static uint8_t *sys_host(mpe_t *m, uint32_t a, uint32_t n) {
  * SDRAM base, X (length 25-16, start 10-0), Y (the same), then the MPE
  * address, or the pixel itself for DIRECT. The bitmap is XSIZE*8 pixels
  * wide. Pixels sit in SDRAM row by row: only DMA and the video output read
- * a bitmap, so its layout is ours to choose. ponytail: no Z compare, no
+ * a bitmap, so its layout is ours to choose. Writes of types 5 and 6
+ * compare Z (ZZZ 1-6, unsigned). ponytail: no
  * backwards or chained transfers, no 4-bit maps; add them when a game draws
  * with them. */
 /* bytes a pixel of each transfer type (PPPP) takes in MPE memory and in
  * SDRAM: 2 16-bit, 3 8-bit, 4 32-bit, 5 16-bit + 16-bit Z, 6 32 + 32 Z,
  * 8 32-bit in the MPE stored as 16-bit */
+static uint32_t rd32be(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+/* ZZZ: inhibit the write if target Z (t) ? transfer Z (z) */
+static int zinhibit(int zzz, uint32_t t, uint32_t z) {
+    switch (zzz) {
+    case 1: return t < z;  case 2: return t == z; case 3: return t <= z;
+    case 4: return t > z;  case 5: return t != z; default: return t >= z;
+    }
+}
 static const uint8_t px_mpe[16] = {0, 0, 2, 1, 4, 4, 8, 0, 4}, px_dram[16] = {0, 0, 2, 1, 4, 4, 8, 0, 2};
 int mpe_pixel_dma(mpe_t *m, const uint32_t c[5]) {
     uint32_t flags = c[0], base = c[1], xw = c[2], yw = c[3], in = c[4];
@@ -316,6 +325,7 @@ int mpe_pixel_dma(mpe_t *m, const uint32_t c[5]) {
         if (logged++ < 8) fprintf(stderr, "mpe: MPE %d pixel DMA %08x %08x %08x %08x not done\n", m->id, flags, base, xw, yw);
         return -1;
     }
+    int zzz = flags >> 1 & 7, zc = !rd && zzz && zzz != 7 && (pp == 5 || pp == 6);
     uint8_t *mem = direct ? NULL : (flags & 1u << 28) ? sys_host(m, in, xn * yn * mb) : mpe_host(m, in, xn * yn * mb);
     if (!direct && !mem) return -1;
     uint8_t px[8] = {(uint8_t)(in >> 24), (uint8_t)(in >> 16), (uint8_t)(in >> 8), (uint8_t)in};
@@ -330,6 +340,8 @@ int mpe_pixel_dma(mpe_t *m, const uint32_t c[5]) {
                 if (rd) { unsigned v = d[0] << 8 | d[1]; s[0] = (uint8_t)((v >> 10) << 2); s[1] = (uint8_t)((v >> 5 & 31) << 3); s[2] = (uint8_t)((v & 31) << 3); s[3] = 0; }
                 else { unsigned v = (s[0] >> 2) << 10 | (s[1] >> 3) << 5 | s[2] >> 3; d[0] = (uint8_t)(v >> 8); d[1] = (uint8_t)v; }
             } else if (rd) { if (!direct) memcpy(s, d, mb); }
+            else if (zc && zinhibit(zzz, pp == 5 ? (uint32_t)(d[2] << 8 | d[3]) : rd32be(d + 4),
+                                    pp == 5 ? (uint32_t)(s[2] << 8 | s[3]) : rd32be(s + 4))) continue;
             else memcpy(d, s, mb < db && pp != 8 ? mb : db);
         }
     }

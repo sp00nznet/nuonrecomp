@@ -55,6 +55,11 @@
   after a `jsr` whose delay slot holds a branch.
 
 ### Fixed
+- Pixel loads sign-extend chroma only when chnorm is set (arch.pdf, pixel
+  data types); before, red and blue above half went negative and Ballistic's
+  balls were all green.
+- 4-bit (type 1) pixel loads read the low nibble for odd pixels.
+- Pixel DMA writes of types 5 and 6 honour the ZZZ Z compare.
 - Hex shift operands such as `>>#$0e` (used by `dotp`) were parsed as decimal 0, which overflowed Ballistic's colour pass.
 - A branch in the delay slots of a taken `jsr` ended the walk; a taken
   branch ignores branches in its slots (arch.pdf), so the return point is

@@ -3,8 +3,8 @@
  * From the architecture manual, "Pixel Data Types" and "Bilinear addressing".
  * A pixel in a vector register holds Y, Cr, Cb in elements 0-2 as 2.30 fixed
  * point (an 8-bit field sits in bits 29-22), and Z or control in element 3.
- * Chroma is signed; chroma normalisation (chnorm) stores it offset by 128
- * instead.
+ * With chroma normalisation (chnorm) loads subtract 128 from chroma and
+ * sign-extend it, and stores add 128; without it chroma loads as is.
  * Included by mpe_ops.h; uses its R() and W().
  */
 #ifndef MPE_PIXEL_H
@@ -13,8 +13,8 @@
 /* field of `bits` bits -> element */
 static inline uint32_t px_in(uint32_t f, int bits, int chroma, int chnorm) {
     uint32_t e = f << (30 - bits);
-    if (chroma && chnorm) e -= 0x20000000u;   /* offset binary */
-    if (chroma) e = (uint32_t)((int32_t)(e << 2) >> 2);   /* signed: extend bit 29 */
+    if (chroma && chnorm)                     /* minus 128, then sign extension (only then) */
+        e = (uint32_t)((int32_t)((e - 0x20000000u) << 2) >> 2);
     return e;
 }
 /* element -> field, saturated */
@@ -26,7 +26,8 @@ static inline uint32_t px_out(uint32_t e, int bits, int chroma, int chnorm) {
     return (uint32_t)v & ((1u << bits) - 1);
 }
 
-/* address formed by (xy) or (uv); *ctl gets xyctl/uvctl */
+/* address formed by (xy) or (uv); *ctl gets xyctl/uvctl, with bit 31 set
+ * for the odd (low-nibble) pixel of a 4-bit pair */
 static inline uint32_t px_bilinear(mpe_t *m, const mpe_regs_t *o, int uv, uint32_t *ctl) {
     uint32_t rx = uv ? o->ru : o->rx, ry = uv ? o->rv : o->ry;
     uint32_t base = mpe_rd32(m, o, uv ? 0x20500280u : 0x20500230u);
@@ -37,7 +38,7 @@ static inline uint32_t px_bilinear(mpe_t *m, const mpe_regs_t *o, int uv, uint32
     uint32_t x = rx >> (16 + mip), y = ry >> (16 + mip), w = (c & 0x7FF) >> mip;
     uint32_t i = y * w + x;
     switch (type) {
-    case 1: return base + i / 2;
+    case 1: *ctl = (c & 0x7FFFFFFFu) | (i & 1) << 31; return base + i / 2;
     case 3: return base + i;
     case 2: return base + i * 2;
     case 6: return base + i * 8;
@@ -45,14 +46,14 @@ static inline uint32_t px_bilinear(mpe_t *m, const mpe_regs_t *o, int uv, uint32
     }
 }
 
-/* ponytail: types 1 and 3 assume the even pixel sits in the high nibble/byte */
+/* type 1: the even pixel is the high nibble */
 static inline void px_load(mpe_t *m, const mpe_regs_t *o, uint32_t a, uint32_t ctl, int v, int z) {
     int type = ctl >> 20 & 15, cn = ctl >> 28 & 1;
     uint32_t p, e3 = R(4 * v + 3);
     switch (type) {
     case 1: case 3: {
         uint32_t clut = mpe_rd32(m, o, 0x205002b0u);
-        uint32_t idx = type == 3 ? mpe_rd8(m, o, a) : mpe_rd8(m, o, a) >> 4;   /* ponytail: high nibble only */
+        uint32_t idx = type == 3 ? mpe_rd8(m, o, a) : mpe_rd8(m, o, a) >> (ctl >> 31 ? 0 : 4) & 15;
         W(4 * v, (clut & (type == 3 ? ~0x3FFu : ~0x3Fu)) | idx << 2);
         W(4 * v + 1, 0); W(4 * v + 2, 0);
         return;
