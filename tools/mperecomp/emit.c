@@ -129,8 +129,10 @@ static int operand(const mpe_insn_t *in, int opk, const char *op, char *kind, ch
         unsigned long u = op[1] == '$' ? strtoul(op + 2, NULL, 16) : (unsigned long)strtol(op + 1, NULL, 10);
         *kind = 'i'; snprintf(arg, n, "0x%08lxu", u & 0xFFFFFFFFul); return 1;
     }
-    if (!strncmp(op, ">>#", 3)) { *kind = 's'; snprintf(arg, n, "%ld", strtol(op + 3, NULL, 10)); return 1; }
-    if (!strncmp(op, "<>#", 3)) { *kind = 'R'; snprintf(arg, n, "%ld", strtol(op + 3, NULL, 10)); return 1; }
+    if (op[0] && (op[0] == '>' || op[0] == '<') && op[1] == '>' && op[2] == '#') {   /* ">>#$0e" is hex, ">>#14" decimal */
+        *kind = op[0] == '>' ? 's' : 'R';
+        snprintf(arg, n, "%ld", op[3] == '$' ? strtol(op + 4, NULL, 16) : strtol(op + 3, NULL, 10)); return 1;
+    }
     if (!strncmp(op, ">>r", 3)) { *kind = 'S'; snprintf(arg, n, "%d", atoi(op + 3)); return 1; }
     if (!strncmp(op, "<>r", 3)) { *kind = 'Q'; snprintf(arg, n, "%d", atoi(op + 3)); return 1; }
     if (!strcmp(op, ">>acshift")) { *kind = 'A'; snprintf(arg, n, "0"); return 1; }
