@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-20
+
 ### Added
 - Release documents: NOTICE, CONTRIBUTING, CONTRIBUTORS; a games table,
   a hero GIF and screenshots in the README; a documentation index.
