@@ -30,15 +30,19 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_test(NAME test_decode COMMAND test_decode)
 endif()
 
-# nuon_recomp(<target> <program.cof> [BLOBS name:src:size:vaddr:entry ...]):
+# nuon_recomp(<target> <program.cof> [BLOBS name:src:size:vaddr:entry ...]
+#             [BLOBTABS name:table:count:vaddr ...]):
 # recompile a program, and any code it copies into other MPEs, at build time
 # and link it with the runtime. Generated C lands in the build tree only.
 set(NUON_RECOMP_DIR ${CMAKE_CURRENT_LIST_DIR} CACHE INTERNAL "nuonrecomp source dir")
 function(nuon_recomp target cof)
-    cmake_parse_arguments(NR "" "" "BLOBS" ${ARGN})
+    cmake_parse_arguments(NR "" "" "BLOBS;BLOBTABS" ${ARGN})
     set(blobargs)
     foreach(b ${NR_BLOBS})
         list(APPEND blobargs --blob ${b})
+    endforeach()
+    foreach(b ${NR_BLOBTABS})
+        list(APPEND blobargs --blobtab ${b})
     endforeach()
     set(gen ${CMAKE_CURRENT_BINARY_DIR}/${target}_gen)
     set(outs ${gen}/funcs.c)

@@ -7,6 +7,9 @@
  *
  *   MPE_HEADLESS=1   no window
  *   MPE_SHOT=f.bmp   write the frame to f.bmp at field MPE_SHOT_AT (default 600)
+ *   MPE_PAD=600:2000,620:0   from field 600 hold buttons 0x2000 (Start), at 620 release
+ *
+ * The pad is also the keyboard while the window has focus (see KEYS).
  *
  * ponytail: main channel only (no OSD overlay), 16 and 32 bit pixels, no
  * scaling to dest_width; the window shows the source size, doubled.
@@ -106,7 +109,39 @@ static void show(const uint32_t *px, int w, int h) { (void)px; (void)w; (void)h;
 #endif
 
 /* once per field, on the clock thread */
+/* Controller slot 1 (bios.pdf 11.2, 16 bytes a slot at the address
+ * ControllerInitialize returns): word 0 status and properties, word 1 the
+ * buttons in its high half.  Button bits are the SDK's CTRLR_BITNUM_*. */
+#define PAD_ADDR 0x80000910u
+static const struct { int vk; uint16_t bit; } KEYS[] = {
+    {0x0D, 1 << 13}, {' ', 1 << 13},          /* Start: Enter, Space */
+    {'X', 1 << 14}, {'Z', 1 << 3},            /* A, B */
+    {0x27, 1 << 8}, {0x26, 1 << 9}, {0x25, 1 << 10}, {0x28, 1 << 11},   /* d-pad: arrows */
+    {'D', 1 << 0}, {'W', 1 << 1}, {'A', 1 << 2}, {'S', 1 << 15},       /* C buttons */
+    {'E', 1 << 4}, {'Q', 1 << 5}, {0x1B, 1 << 12},                       /* R, L, Nuon: Esc */
+};
+static void pad(mpe_t *m, uint32_t field) {
+    static const char *script; static int init;
+    static uint32_t held;
+    if (!init) { init = 1; script = getenv("MPE_PAD"); }
+    while (script && *script) {               /* "field:hex,..." in field order */
+        char *e; unsigned long at = strtoul(script, &e, 10);
+        if (at > field || *e != ':') break;
+        held = (uint32_t)strtoul(e + 1, &e, 16);
+        script = *e == ',' ? e + 1 : e;
+    }
+    uint32_t b = held;
+#ifdef _WIN32
+    if (wnd && GetForegroundWindow() == wnd)
+        for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
+            if (GetAsyncKeyState(KEYS[i].vk) & 0x8000) b |= KEYS[i].bit;
+#endif
+    mpe_wr32(m, PAD_ADDR, 0x4000000Fu);       /* status, STDBUTTONS|DPAD|SHOULDER|EXTBUTTONS */
+    mpe_wr32(m, PAD_ADDR + 4, b << 16);
+}
+
 void mpe_video_field(mpe_t *m, uint32_t field) {
+    pad(m, field);
     static uint32_t px[1024 * 1024];
     static int headless = -1, shot_at;
     static const char *shot;

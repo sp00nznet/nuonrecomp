@@ -2,11 +2,10 @@
 
 ## Next
 
-1. **Ballistic's colour pass.** The title screen renders correctly into the
-   render target; the helper pass that writes the displayed framebuffer
-   saturates. Trace MPE 1's pixel arithmetic against the manual.
-2. **Input**: `ControllerInitialize` and the controller structure, then
-   play past the title.
+1. **Ballistic's sprites**: some draw as solid blocks and every ball is
+   green (CLUT pixel types, transparency).
+2. **`DeviceDetect`, `BiosPoll`** and the audio calls, now that play reaches
+   them.
 3. **netlab recipe** running `score.py --min` on both titles so a decoder
    drop fails the run.
 4. **Audio**: run the MiniBIOS audio code on MPE 0, or answer its packets.
