@@ -10,11 +10,10 @@
    share addresses are only walked for the first one.
 2. **netlab recipe** running `score.py --min` on both titles so a decoder
    drop fails the run.
-3. **Emitter**: one C function per routine, packets lowered in parallel
-   (read all sources, then write all results), delay slots made explicit.
-4. **Runtime**: MPE register file and control registers, local RAM/ROM, main
-   bus memory, comm bus between MPEs, DMA, then video and audio. BIOS calls
-   (`biostab`) high-level emulated.
+3. **BIOS**: Ballistic calls `$8000_0030`, `$8000_02c0`-`$8000_03a8` and
+   `$8000_8000`-`$8000_8148` during startup. Identify each from the public
+   bios.pdf and implement it at a high level.
+4. **Runtime**: comm bus between MPEs, DMA, interrupts, then video and audio.
 5. **Overlays**: titles like Tempest 3000 link code for MPEs 1-3 into
    MPE-local addresses; each overlay recompiles as its own unit.
 6. `--headless --record out.mp4`, as in the other recomp toolkits.

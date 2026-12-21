@@ -39,12 +39,18 @@ pulls the toolkit in as a submodule.
   from `mv_s` constants. Ballistic: 858 functions, about 92% of its code
   region.
 
-Not yet: the C emitter, the runtime (four MPEs, comm bus,
+- **Emitter and runtime.** `mperecomp emit` writes C, one function per
+  routine, and CMake's `nuon_recomp()` builds it with `runtime/`. Recompiled
+  Ballistic builds in under a minute and runs its startup code until it
+  waits on BIOS calls that are not implemented yet.
+  ([docs/RUNTIME.md](docs/RUNTIME.md))
+
+Not yet: the BIOS, the runtime (four MPEs, comm bus,
 DMA, video/audio, BIOS calls). See [ROADMAP.md](ROADMAP.md).
 
 | Title | `info` / `extract` | Decode | Recompile | Runs |
 |---|---|---|---|---|
-| Ballistic | yes | **100%** of code | - | - |
+| Ballistic | yes | **100%** of code | builds | startup, then waits on the BIOS |
 | Tempest 3000 | yes (66 sections) | **100%** of code | - | - |
 | Homebrew `NUON.CD` (Breakout) | yes | - | - | - |
 

@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "flow.h"
+#include "emit.h"
+#include <stdlib.h>
 #include "mpe_decode.h"
 
 static int fails;
@@ -43,6 +45,20 @@ static void check_flow(void) {
         printf("FAIL flow: %d funcs, %u code bytes, %d indirect\n", f.nfuncs, f.code_bytes, f.indirect);
         fails++;
     }
+    /* the emitter dispatches the register call and turns the branch into a goto */
+    char *buf = NULL; long n = 0;
+    FILE *c = NULL;
+    if (mpe_emit(&img, &f, ".", 1) == 0 && (c = fopen("code_000.c", "rb"))) {
+        fseek(c, 0, SEEK_END); n = ftell(c); fseek(c, 0, SEEK_SET);
+        buf = calloc(n + 1, 1);
+        if (fread(buf, 1, n, c) != (size_t)n) n = 0;
+        fclose(c);
+    }
+    if (!buf || !strstr(buf, "mpe_call(m, t_);") || !strstr(buf, "if (MPE_COND_ne(o))") || !strstr(buf, "goto L_00000010;")) {
+        printf("FAIL emit: generated code is missing the call, condition or branch\n");
+        fails++;
+    }
+    free(buf);
     mpe_flow_free(&f);
 }
 
