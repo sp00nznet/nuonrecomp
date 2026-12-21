@@ -119,6 +119,20 @@ static inline uint32_t px_lin(mpe_t *m, const mpe_regs_t *o) { return mpe_rd32(m
 #define op_ld_pz_mv(m, o, r, v)   px_load(m, o, R(r), px_lin(m, o), v, 1)
 #define op_st_p_vk(m, o, v, a)    px_store(m, o, a, px_lin(m, o), v, 0)
 #define op_st_p_vm(m, o, v, r)    px_store(m, o, R(r), px_lin(m, o), v, 0)
+/* scalar and small-vector moves through (xy)/(uv) */
+static inline uint32_t bi_addr(mpe_t *m, const mpe_regs_t *o, int uv) { uint32_t c; return px_bilinear(m, o, uv, &c); }
+#define op_ld_b_Xr(m, o, d, k)    W(k, mpe_rd8(m, o, bi_addr(m, o, 0)) << 24)
+#define op_ld_b_Ur(m, o, d, k)    W(k, mpe_rd8(m, o, bi_addr(m, o, 1)) << 24)
+#define op_ld_w_Xr(m, o, d, k)    W(k, mpe_rd16(m, o, bi_addr(m, o, 0) & ~1u) << 16)
+#define op_ld_w_Ur(m, o, d, k)    W(k, mpe_rd16(m, o, bi_addr(m, o, 1) & ~1u) << 16)
+#define op_ld_s_Xr(m, o, d, k)    W(k, mpe_rd32(m, o, bi_addr(m, o, 0) & ~3u))
+#define op_ld_s_Ur(m, o, d, k)    W(k, mpe_rd32(m, o, bi_addr(m, o, 1) & ~3u))
+#define op_st_s_rX(m, o, s, d)    mpe_wr32(m, bi_addr(m, o, 0) & ~3u, R(s))
+#define op_st_s_rU(m, o, s, d)    mpe_wr32(m, bi_addr(m, o, 1) & ~3u, R(s))
+#define op_ld_sv_Xv(m, o, d, v)   ld_sv_(m, o, bi_addr(m, o, 0), v)
+#define op_ld_sv_Uv(m, o, d, v)   ld_sv_(m, o, bi_addr(m, o, 1), v)
+#define op_st_sv_vX(m, o, v, d)   st_sv_(m, o, bi_addr(m, o, 0), v)
+#define op_st_sv_vU(m, o, v, d)   st_sv_(m, o, bi_addr(m, o, 1), v)
 #define op_st_pz_vk(m, o, v, a)   px_store(m, o, a, px_lin(m, o), v, 1)
 #define op_st_pz_vm(m, o, v, r)   px_store(m, o, R(r), px_lin(m, o), v, 1)
 
@@ -127,5 +141,10 @@ static inline void op_add_p_vvv(mpe_t *m, const mpe_regs_t *o, int i, int j, int
     for (int e = 0; e < 3; e++) W(4 * k + e, R(4 * i + e) + R(4 * j + e));
 }
 #define op_add_p_vvv op_add_p_vvv
+/* sub_p Vi,Vj,Vk: Vk = Vj - Vi, the three pixel elements */
+static inline void op_sub_p_vvv(mpe_t *m, const mpe_regs_t *o, int i, int j, int k) {
+    for (int e = 0; e < 3; e++) W(4 * k + e, R(4 * j + e) - R(4 * i + e));
+}
+#define op_sub_p_vvv op_sub_p_vvv
 
 #endif

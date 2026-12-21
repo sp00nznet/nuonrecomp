@@ -81,6 +81,9 @@ static inline void subwc_(mpe_t *m, const mpe_regs_t *o, int d, uint32_t a, uint
 #define op_subwc_ir(m, o, n, k)       subwc_(m, o, k, R(k), n)
 #define op_addwc_rrr(m, o, i, j, k)   addwc_(m, o, k, R(i), R(j))
 #define op_subwc_rrr(m, o, i, j, k)   subwc_(m, o, k, R(j), R(i))
+#define op_cmpwc_rr(m, o, i, j)       subwc_(m, o, -1, R(j), R(i))
+#define op_cmpwc_ir(m, o, n, j)       subwc_(m, o, -1, R(j), n)
+#define op_cmpwc_ri(m, o, i, n)       subwc_(m, o, -1, n, R(i))
 
 static inline void op_abs_r(mpe_t *m, const mpe_regs_t *o, int k) {
     uint32_t x = R(k), r = (int32_t)x < 0 ? 0u - x : x;
@@ -110,6 +113,14 @@ static inline void logic_(mpe_t *m, int d, uint32_t r) {
 #define op_eor_irr(m, o, n, j, k)   logic_(m, k, (n) ^ R(j))
 #define op_eor_rrr(m, o, i, j, k)   logic_(m, k, R(i) ^ R(j))
 #define op_eor_iRr(m, o, n, q, k)   logic_(m, k, rotv(n, q) ^ R(k))
+/* >>rj: shift by a register, <>rj: rotate by a register */
+#define op_and_iSr(m, o, n, j, k)   logic_(m, k, lshv(n, sx6(R(j))) & R(k))
+#define op_or_iSr(m, o, n, j, k)    logic_(m, k, lshv(n, sx6(R(j))) | R(k))
+#define op_eor_rSr(m, o, i, j, k)   logic_(m, k, lshv(R(i), sx6(R(j))) ^ R(k))
+#define op_ftst_iSr(m, o, n, j, k)  logic_(m, -1, lshv(n, sx6(R(j))) & R(k))
+#define op_ftst_rsr(m, o, i, s, k)  logic_(m, -1, lshv(R(i), s) & R(k))
+#define op_and_rQr(m, o, i, j, k)   logic_(m, k, rotv(R(i), (int)R(j)) & R(k))
+#define op_cmp_isr(m, o, n, s, k)   sub_(m, -1, R(k), ashv(n, s))
 #define op_ftst_ir(m, o, n, j)      logic_(m, -1, (n) & R(j))
 #define op_ftst_iRr(m, o, n, q, j)  logic_(m, -1, rotv(n, q) & R(j))
 #define op_copy_rr(m, o, i, k)      logic_(m, k, R(i))
@@ -144,6 +155,7 @@ static inline void op_bits_isr(mpe_t *m, const mpe_regs_t *o, uint32_t n, int s,
     setf(m, CC_Z | CC_N, zn(r));
 }
 #define op_bits_isr op_bits_isr
+#define op_bits_iSr(m, o, n, j, k)  op_bits_isr(m, o, n, sx6(R(j)), k)
 static inline void op_sat_irr(mpe_t *m, const mpe_regs_t *o, uint32_t n, int i, int k) {
     int32_t x = (int32_t)R(i);
     if (n >= 1 && n < 32) {
@@ -208,6 +220,20 @@ static inline void op_mul_p_rvsv(mpe_t *m, const mpe_regs_t *o, int i, int j, in
     for (int e = 0; e < 3; e++) W(4 * k + e, p[e]);
 }
 #define op_mul_p_rvsv op_mul_p_rvsv
+/* the other multiplier forms: a scalar or control register (ru, rv...)
+ * times n elements of Vj, or Vi element by element; shift #m or svshift */
+static inline void mulv_(mpe_t *m, const mpe_regs_t *o, const uint32_t *a, int as, int j, int shl, int k, int n) {
+    uint32_t p[4];
+    for (int e = 0; e < n; e++) p[e] = (uint32_t)((int32_t)(int16_t)(a[as * e] >> 16) * (int16_t)(R(4 * j + e) >> 16)) << shl;
+    for (int e = 0; e < n; e++) W(4 * k + e, p[e]);
+}
+#define SVSHIFT_SHL(o) ((const int[4]){16, 8, 0, 2}[(o)->svshift & 3])
+#define op_mul_sv_rvsv(m, o, i, j, s, k) mulv_(m, o, &R(i), 0, j, SV_SHL(s), k, 4)
+#define op_mul_sv_vvsv(m, o, i, j, s, k) mulv_(m, o, &R(4 * (i)), 1, j, SV_SHL(s), k, 4)
+#define op_mul_sv_kvsv(m, o, a, j, s, k) do { uint32_t x_ = mpe_rd32(m, o, a); mulv_(m, o, &x_, 0, j, SV_SHL(s), k, 4); } while (0)
+#define op_mul_p_kvsv(m, o, a, j, s, k)  do { uint32_t x_ = mpe_rd32(m, o, a); mulv_(m, o, &x_, 0, j, SV_SHL(s), k, 3); } while (0)
+#define op_mul_p_rvVv(m, o, i, j, d, k)  mulv_(m, o, &R(i), 0, j, SVSHIFT_SHL(o), k, 3)
+#define op_mul_sv_rvVv(m, o, i, j, d, k) mulv_(m, o, &R(i), 0, j, SVSHIFT_SHL(o), k, 4)
 #define op_dotp_vvsr op_dotp_vvsr
 /* add_sv Vi,Vk: Vk += Vi in the high halves */
 static inline void op_add_sv_vv(mpe_t *m, const mpe_regs_t *o, int i, int k) {
@@ -219,6 +245,14 @@ static inline void op_sub_sv_vv(mpe_t *m, const mpe_regs_t *o, int i, int k) {
     for (int e = 0; e < 4; e++) W(4 * k + e, (uint32_t)((R(4 * k + e) >> 16) - (R(4 * i + e) >> 16)) << 16);
 }
 #define op_sub_sv_vv op_sub_sv_vv
+/* three-operand forms: Vk = Vi + Vj, Vk = Vj - Vi */
+static inline void addsub_sv_(mpe_t *m, const mpe_regs_t *o, int i, int j, int k, int sub, int n) {
+    uint32_t r[4];
+    for (int e = 0; e < n; e++) r[e] = (uint32_t)(sub ? (R(4 * j + e) >> 16) - (R(4 * i + e) >> 16) : (R(4 * j + e) >> 16) + (R(4 * i + e) >> 16)) << 16;
+    for (int e = 0; e < n; e++) W(4 * k + e, r[e]);
+}
+#define op_add_sv_vvv(m, o, i, j, k) addsub_sv_(m, o, i, j, k, 0, 4)
+#define op_sub_sv_vvv(m, o, i, j, k) addsub_sv_(m, o, i, j, k, 1, 4)
 
 /* ---- MEM ---- */
 #define op_mv_s_ir(m, o, n, k)    W(k, n)

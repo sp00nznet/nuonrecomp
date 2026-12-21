@@ -27,6 +27,7 @@ typedef struct {
     const char *name;
     const mpe_func_t *funcs; int nfuncs;     /* sorted */
     uint32_t entry, src, size, vaddr;
+    mpe_fn any;                              /* the whole unit, entered at mpe_t.enter (blobs only) */
 } mpe_unit_t;
 extern const mpe_unit_t mpe_units[];
 extern const int mpe_nunits;
@@ -39,8 +40,10 @@ typedef struct mpe {
     uint8_t *sysram;                 /* $8000_0000.., shared */
     int id;                          /* MPE number = comm bus id */
     const mpe_unit_t *unit;          /* the code it was started with */
-    struct { uint32_t vaddr, size, src; } loads[16];   /* what was copied into local memory, from where */
+    struct { uint32_t vaddr, size, src, skip; } loads[16];   /* what was copied into local memory, from where;
+                                                 * the first skip bytes were since overwritten */
     uint32_t pc;                     /* last packet, with MPE_TRACK_PC */
+    uint32_t enter;                  /* where a unit's any function starts */
     uint32_t rstack[256]; int rsp;   /* return addresses of the calls in progress */
     uint32_t jump;                   /* a jump out of a function, run at the nearest call site */
     volatile int running;
@@ -67,7 +70,9 @@ extern mpe_t *mpe_all[MPE_COUNT];
 #else
 #define MPE_PC(a) ((void)0)
 #endif
-#define MPE_SNAP mpe_regs_t o_ = m->g; const mpe_regs_t *o = &o_; (void)o
+/* o_ is one per function (declared by the emitter): a copy per block made
+ * MSVC frames grow with the function, past the stack for a whole unit */
+#define MPE_SNAP o_ = m->g; const mpe_regs_t *o = &o_; (void)o
 /* A one-instruction packet cannot race itself: read the live state. Every op
  * reads all of its sources before writing. */
 #define MPE_SNAP1 const mpe_regs_t *o = &m->g; (void)o
@@ -76,7 +81,9 @@ extern mpe_t *mpe_all[MPE_COUNT];
  * address is a jump: the function returns and the nearest call site runs the
  * target (mpe_trampoline), so chains of jumps do not grow the C stack. */
 #define MPE_ENTER(m, ret) ((m)->rstack[(m)->rsp++ & 255] = (ret))
-#define MPE_LEAVE(m) do { if ((m)->jump) mpe_trampoline(m); (m)->rsp--; } while (0)
+/* a jump still pending after the trampoline returns to an outer call site:
+ * leave this function too (see mpe_trampoline) */
+#define MPE_LEAVE(m) do { if ((m)->jump) mpe_trampoline(m); (m)->rsp--; if ((m)->jump) return; } while (0)
 void mpe_trampoline(mpe_t *m);
 void mpe_call_ret(mpe_t *m, uint32_t a);       /* call and run it to its return, for host code */
 void mpe_note_load(mpe_t *m, uint32_t vaddr, uint32_t size, uint32_t src);
@@ -92,6 +99,8 @@ void mpe_video_channel(uint32_t flags, uint32_t base, uint32_t x, uint32_t y, ui
 void mpe_video_base(uint32_t flags, uint32_t base);
 void mpe_video_field(mpe_t *m, uint32_t field);   /* show the main channel: mpe_video.c */
 int  mpe_pixel_dma(mpe_t *m, const uint32_t c[5]);   /* flags, base, x, y, MPE address or pixel */
+#define MPE_MINI_VEC 0x8000ff00u     /* MPE 0's intvec1; the MiniBIOS calls are the four words below */
+#define MPE_LOAD_HOLDS(l, a) ((l).size && (a) - (l).vaddr >= (l).skip && (a) - (l).vaddr < (l).size)
 int  mpe_minibios(mpe_t *from, const uint32_t p[4], uint32_t info);   /* MPE 0 while no code runs there */                  /* the BIOS's level-1 handler on the program's MPE: mpe_bios.c */
 
 int  mpe_init(mpe_t *m, int id);

@@ -26,9 +26,11 @@ int main(int argc, char **argv) {
     static mpe_t m;
     /* the program runs on MPE 3, the one with caches */
     if (mpe_init(&m, 3)) { fprintf(stderr, "out of memory\n"); return 1; }
+    /* paddr is where a section sits in memory; an overlay (vaddr != paddr)
+     * is copied from there to its MPE by the program itself */
     for (int i = 0; i < img.nsects; i++)
-        if (img.sect[i].file_off && mpe_load(&m, img.sect[i].vaddr, img.coff + img.sect[i].file_off, img.sect[i].size))
-            fprintf(stderr, "section %s at 0x%08x does not fit in memory\n", img.sect[i].name, img.sect[i].vaddr);
+        if (img.sect[i].file_off && mpe_load(&m, img.sect[i].paddr, img.coff + img.sect[i].file_off, img.sect[i].size))
+            fprintf(stderr, "section %s at 0x%08x does not fit in memory\n", img.sect[i].name, img.sect[i].paddr);
     if (iso) mpe_bios_set_disc(f); else fclose(f);
     mpe_start_clock();
     mpe_call(&m, mpe_units[0].entry);

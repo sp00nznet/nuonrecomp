@@ -42,6 +42,7 @@ int mpe_init(mpe_t *m, int id) {
     m->g.sp = 0x20102000u;            /* top of data RAM */
     m->g.cc = CC_C0Z | CC_C1Z;
     m->ctl[0xf0 / 4] = 0xaa;           /* intctl: every interrupt masked */
+    if (id == 0) m->ctl[0xb0 / 4] = MPE_MINI_VEC;   /* intvec1: the MiniBIOS jump table sits below it */
     /* configa: Aries 2 MMP and MPE releases, this MPE's number. ponytail:
      * the release is a guess at the common players' chip. */
     m->ctl[0xff0 / 4] = 0x03030000u | (uint32_t)id << 8;
@@ -196,27 +197,38 @@ static mpe_fn find_in(const mpe_unit_t *u, uint32_t a) {
 }
 
 /* Remember that size bytes from src now sit at vaddr. A DMA in pieces
- * extends the record it continues; a load over older ones trims them. */
+ * extends the record it continues; a load over older ones cuts them down to
+ * what is left: a head, a tail (which keeps its record's base, so it still
+ * names its blob), or both. */
+static void cut(mpe_t *m, uint32_t vaddr, uint32_t size, int keep) {
+    for (int i = 0; i < 16; i++) {
+        uint32_t ov = m->loads[i].vaddr, lo = ov + m->loads[i].skip, hi = ov + m->loads[i].size;
+        if (i == keep || !m->loads[i].size || hi <= vaddr || vaddr + size <= lo) continue;
+        int tail = vaddr + size < hi, head = lo < vaddr;
+        if (tail && head) {                   /* split: the tail goes to a free slot */
+            for (int j = 0; j < 16; j++)
+                if (j != keep && !m->loads[j].size) { m->loads[j] = m->loads[i]; m->loads[j].skip = vaddr + size - ov; break; }
+            m->loads[i].size = vaddr - ov;
+        } else if (tail) m->loads[i].skip = vaddr + size - ov;
+        else if (head) m->loads[i].size = vaddr - ov;
+        else m->loads[i].size = 0;
+    }
+}
+
 void mpe_note_load(mpe_t *m, uint32_t vaddr, uint32_t size, uint32_t src) {
-    int free_ = -1;
+    if (vaddr + size <= 0x20300000u) return;   /* data RAM: never code to dispatch */
     for (int i = 0; i < 16; i++) {
         uint32_t ov = m->loads[i].vaddr, os = m->loads[i].size;
         if (os && ov + os == vaddr && m->loads[i].src + os == src) {
             m->loads[i].size += size;
-            for (int j = 0; j < 16; j++)          /* the grown record trims the others */
-                if (j != i && m->loads[j].size && m->loads[j].vaddr < vaddr + size && vaddr < m->loads[j].vaddr + m->loads[j].size) {
-                    if (m->loads[j].vaddr < vaddr) m->loads[j].size = vaddr - m->loads[j].vaddr; else m->loads[j].size = 0;
-                }
+            cut(m, vaddr, size, i);
             return;
         }
     }
-    for (int i = 0; i < 16; i++) {
-        uint32_t ov = m->loads[i].vaddr, os = m->loads[i].size;
-        if (os && ov < vaddr + size && vaddr < ov + os) m->loads[i].size = ov < vaddr ? vaddr - ov : 0;
-        if (!m->loads[i].size && free_ < 0) free_ = i;
-    }
-    if (free_ < 0) free_ = 0;             /* ponytail: 16 regions; slot 0 is reused */
-    m->loads[free_].vaddr = vaddr; m->loads[free_].size = size; m->loads[free_].src = src;
+    cut(m, vaddr, size, -1);
+    int free_ = 0;                        /* ponytail: 16 regions; slot 0 is reused */
+    for (int i = 0; i < 16; i++) if (!m->loads[i].size) { free_ = i; break; }
+    m->loads[free_].vaddr = vaddr; m->loads[free_].size = size; m->loads[free_].src = src; m->loads[free_].skip = 0;
 }
 
 /* The function at a. The program's MPE runs the program; a helper runs
@@ -224,10 +236,13 @@ void mpe_note_load(mpe_t *m, uint32_t vaddr, uint32_t size, uint32_t src) {
 static mpe_fn find(mpe_t *m, uint32_t a) {
     if (m->unit == &mpe_units[0]) return find_in(m->unit, a);
     for (int j = 0; j < 16; j++) {
-        if (!m->loads[j].size || a - m->loads[j].vaddr >= m->loads[j].size) continue;
+        if (!MPE_LOAD_HOLDS(m->loads[j], a)) continue;
         for (int i = 1; i < mpe_nunits; i++) {
             const mpe_unit_t *u = &mpe_units[i];
-            if (u->vaddr == m->loads[j].vaddr && u->src == m->loads[j].src) return find_in(u, a);
+            if (u->vaddr != m->loads[j].vaddr || u->src != m->loads[j].src) continue;
+            mpe_fn f = find_in(u, a);
+            if (!f && u->any) { m->enter = a; f = u->any; }   /* jumped into the middle of its code */
+            return f;
         }
     }
     return NULL;
@@ -236,6 +251,7 @@ static mpe_fn find(mpe_t *m, uint32_t a) {
 /* outside the program's code: the BIOS. Blobs never call out. */
 static int is_bios(const mpe_t *m, uint32_t a) {
     const mpe_unit_t *u = m->unit;
+    if (a - (MPE_MINI_VEC - 16) < 16) return 1;          /* MiniBIOS jump table, any MPE */
     return u == &mpe_units[0] && (a < u->funcs[0].addr || a > u->funcs[u->nfuncs - 1].addr + 0x100000u);
 }
 
@@ -258,16 +274,29 @@ void mpe_call(mpe_t *m, uint32_t a) {
 void mpe_jump(mpe_t *m, uint32_t a) { if (a != RTOP(m)) m->jump = a; }
 void mpe_return(mpe_t *m, uint32_t rz) { if (rz != RTOP(m)) m->jump = rz; }
 
+#define RET_HOST 0xFFFFFFF0u               /* return address for calls made by host code */
+
+/* a return address further down the stack, above any host call: a return
+ * through several levels (a handler that pops its dispatcher's rz) */
+static int deeper(const mpe_t *m, uint32_t a) {
+    for (int i = m->rsp - 2; i >= 0 && i >= m->rsp - 256; i--) {
+        uint32_t r = m->rstack[i & 255];
+        if (r == RET_HOST) return 0;
+        if (r == a) return 1;
+    }
+    return 0;
+}
+
 void mpe_trampoline(mpe_t *m) {
     while (m->jump) {
         uint32_t a = m->jump;
         m->jump = 0;
         if (a == RTOP(m)) return;           /* jumped back to where the call returns */
+        if (deeper(m, a)) { m->jump = a; return; }   /* MPE_LEAVE unwinds to it */
         mpe_call(m, a);
     }
 }
 
-#define RET_HOST 0xFFFFFFF0u               /* return address for calls made by host code */
 void mpe_call_ret(mpe_t *m, uint32_t a) {
     uint32_t rz = m->g.rz;
     m->g.rz = RET_HOST;
@@ -288,8 +317,12 @@ void mpe_rti(mpe_t *m) {
 static uint8_t *sys_host(mpe_t *m, uint32_t a, uint32_t n) {
     /* system addresses of MPE n's local memory: $2000_0000 + n * $80_0000 */
     if (a - 0x20000000u < MPE_COUNT * 0x00800000u) {
-        mpe_t *t = mpe_all[(a - 0x20000000u) >> 23];
-        return t ? mpe_host(t, 0x20000000u | (a & 0x7FFFFFu), n) : NULL;
+        uint32_t id = (a - 0x20000000u) >> 23;
+        if (!mpe_all[id]) {                   /* first use: give it local memory */
+            mpe_t *t = calloc(1, sizeof *t);
+            if (!t || mpe_init(t, (int)id)) { free(t); return NULL; }
+        }
+        return mpe_host(mpe_all[id], 0x20000000u | (a & 0x7FFFFFu), n);
     }
     return mpe_host(m, a, n);
 }
@@ -376,6 +409,8 @@ int mpe_dma(mpe_t *m, uint32_t cmd) {
     if (rd) {
         if (flags & 1u << 26) for (uint32_t k = 0; k < n; k += 4) memcpy(i + k, b, 4); else memmove(i, b, n);
         if (!(flags & 1u << 28)) mpe_note_load(m, in, n, base);
+        else if (in - 0x20000000u < MPE_COUNT * 0x00800000u)   /* code sent straight to another MPE */
+            mpe_note_load(mpe_all[(in - 0x20000000u) >> 23], 0x20000000u | (in & 0x7FFFFFu), n, base);
     } else {
         if (flags & 1u << 26) for (uint32_t k = 0; k < n; k += 4) memcpy(b + k, i, 4); else memmove(b, i, n);
     }
@@ -404,7 +439,8 @@ void mpe_poll(mpe_t *m) {
 /* ---- comm bus: ids 0-3 are the MPEs; other ids are hardware we drop ---- */
 int mpe_comm_send(mpe_t *from, int target, const uint32_t p[4], uint32_t info) {
     mpe_t *t = target < MPE_COUNT ? mpe_all[target] : NULL;
-    if (target == 0 && !(t && t->running)) return mpe_minibios(from, p, info);
+    /* comminfo $80-$ff belongs to the MiniBIOS even while user code runs there */
+    if (target == 0 && (!(t && t->running) || info >= 0x80)) return mpe_minibios(from, p, info);
     if (!t) {
         static int logged;
         if (logged++ < 8) fprintf(stderr, "mpe: comm packet from MPE %d to id %d dropped: %08x %08x %08x %08x\n",
@@ -513,11 +549,11 @@ int mpe_start(int id, uint32_t pc) {
     for (int i = 1; i < mpe_nunits && !m->unit; i++) {
         const mpe_unit_t *u = &mpe_units[i];
         for (int j = 0; j < 16; j++)
-            if (m->loads[j].size && m->loads[j].vaddr == u->vaddr && m->loads[j].src == u->src && pc - u->vaddr < u->size) m->unit = u;
+            if (MPE_LOAD_HOLDS(m->loads[j], pc) && m->loads[j].vaddr == u->vaddr && m->loads[j].src == u->src && pc - u->vaddr < u->size) m->unit = u;
     }
     if (!m->unit) {
         for (int j = 0; j < 16; j++)
-            if (m->loads[j].size && pc - m->loads[j].vaddr < m->loads[j].size)
+            if (MPE_LOAD_HOLDS(m->loads[j], pc))
                 fprintf(stderr, "mpe: MPE %d runs %08x, in code loaded from %08x that was not recompiled.\n"
                                 "     Add to nuon_recomp(): BLOBS name:%x:%x:%x:%x\n", id, pc, m->loads[j].src,
                         m->loads[j].src, m->loads[j].size, m->loads[j].vaddr, pc);
@@ -559,10 +595,10 @@ void mpe_halt(mpe_t *m) {
 
 void mpe_trap(mpe_t *m, uint32_t pc, const char *what) {
     fprintf(stderr, "mpe: trap at 0x%08x on MPE %d: %s (after %llu calls)\n", pc, m->id, what, (unsigned long long)m->calls);
-    if (getenv("MPE_DEBUG")) {
+    {
         fprintf(stderr, "     calls in progress:");
         for (int i = m->rsp - 1; i >= 0 && i >= m->rsp - 8; i--) fprintf(stderr, " %08x", m->rstack[i & 255]);
-        fprintf(stderr, "\n     rz %08x, loaded:", m->g.rz);
+        fprintf(stderr, "\n     rz %08x, last pc %08x, loaded:", m->g.rz, m->pc);
         for (int i = 0; i < 16; i++)
             if (m->loads[i].size) fprintf(stderr, " %08x<-%08x+%x", m->loads[i].vaddr, m->loads[i].src, m->loads[i].size);
         fprintf(stderr, "\n");

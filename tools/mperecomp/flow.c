@@ -252,6 +252,27 @@ int mpe_flow_seeded(const nuon_image_t *img, uint32_t entry, const uint32_t *see
                 n = 0;
             }
         }
+        /* Code that follows walked code but was never reached by a fall-through
+         * or branch (past a function's final rts and its delay slots) can
+         * only be entered through a pointer: Tempest 3000 calls an empty
+         * rts,nop through base + table[i]. ponytail: a literal pool that
+         * decodes becomes a function nothing calls. */
+        for (int i = 0; i < img->nsects; i++) {
+            const coff_sect_t *s = &img->sect[i];
+            if (!s->file_off || !w.seen[i] || (!(s->flags & 0x20) && mpe_sect_of(img, entry) != i)) continue;
+            for (uint32_t v = s->vaddr + 2; v - s->vaddr < s->size; v += 2) {
+                mpe_insn_t in;
+                if (!bit(&w, w.seen, i, v - 2, 0) || bit(&w, w.seen, i, v, 0)) continue;
+                if (mpe_decode(img->coff + s->file_off + (v - s->vaddr), s->vaddr + s->size - v, v, v, &in)) continue;
+                char t[128]; mpe_format(&in, t, sizeof t);
+                uint32_t c = v;                           /* past alignment padding */
+                while (!strcmp(t, "nop") && (c += in.len) - s->vaddr < s->size &&
+                       !mpe_decode(img->coff + s->file_off + (c - s->vaddr), s->vaddr + s->size - c, c, c, &in))
+                    mpe_format(&in, t, sizeof t);
+                /* nops up to the end or to code already found are padding */
+                if (c == v || (strcmp(t, "nop") && c - s->vaddr < s->size && !bit(&w, w.seen, i, c, 0))) { add_func(&w, v); found = 1; }
+            }
+        }
         while (w.nwork) walk(&w, w.work[--w.nwork]);
     }
     qsort(out->funcs, out->nfuncs, 4, cmp_u32);

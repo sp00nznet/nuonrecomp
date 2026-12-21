@@ -247,6 +247,19 @@ static int media_read(mpe_t *m) {
 /* void *MemLocalScratch(unsigned *size): local data RAM below the stack */
 static int mem_local_scratch(mpe_t *m) { put32(m, A(0), 0x1000); return 0x20100000; }
 
+/* struct BiosInfo *BiosGetInfo(void): major, minor, vm and oem revisions
+ * (16 bits each), then info and date strings. Kept in the BIOS's own low
+ * memory. ponytail: version 1.0, which no game's BIOS patch table names. */
+static int bios_get_info(mpe_t *m) {
+    const uint32_t at = 0x8000fe00u;
+    static const char info[] = "nuonrecomp BIOS 1.0", date[] = "2026";
+    put32(m, at, 0x00010000u); put32(m, at + 4, 0);
+    put32(m, at + 8, at + 16); put32(m, at + 12, at + 48);
+    for (unsigned i = 0; i < sizeof info; i += 4) put32(m, at + 16 + i, (uint32_t)info[i] << 24 | (uint32_t)(i + 1 < sizeof info ? info[i + 1] : 0) << 16 | (uint32_t)(i + 2 < sizeof info ? info[i + 2] : 0) << 8 | (i + 3 < sizeof info ? (uint8_t)info[i + 3] : 0));
+    for (unsigned i = 0; i < sizeof date; i += 4) put32(m, at + 48 + i, (uint32_t)date[i] << 24 | (uint32_t)(i + 1 < sizeof date ? date[i + 1] : 0) << 16 | (uint32_t)(i + 2 < sizeof date ? date[i + 2] : 0) << 8 | (i + 3 < sizeof date ? (uint8_t)date[i + 3] : 0));
+    return (int)at;
+}
+
 /* void *MemAlloc(unsigned long size, unsigned align, unsigned flags): bump allocator */
 static int mem_alloc(mpe_t *m) {
     uint32_t align = A(1) ? A(1) : 16, a = (heap + align - 1) & ~(align - 1);
@@ -473,6 +486,18 @@ static int comm_recv_info(mpe_t *m) { return comm_recv_info_(m, 1); }
 static int comm_recv_info_query(mpe_t *m) { return comm_recv_info_(m, 0); }
 static int comm_query(mpe_t *m) { return m->recv_full ? 0 : -1; }
 
+/* MiniBIOS jump table (bios.pdf 7.1): packets in v0, sender/target in r4,
+ * comminfo in r5 */
+static int mini_recv_query(mpe_t *m) {
+    if (!m->recv_full) { m->g.r[4] = 0xFFFFFFFFu; return (int)m->g.r[0]; }
+    return comm_recv(m);
+}
+static int mini_send(mpe_t *m) {
+    uint32_t p[4] = {A(0), A(1), A(2), A(3)};
+    mpe_comm_send(m, (int)A(4), p, A(5));
+    return (int)A(0);
+}
+
 static const struct { uint32_t addr; bios_fn fn; } HANDLERS[] = {
     {0x80000000u, comm_send},
     {0x80000008u, comm_send_info},
@@ -484,6 +509,10 @@ static const struct { uint32_t addr; bios_fn fn; } HANDLERS[] = {
     {0x80000288u, comm_send_direct},
     {0x80000290u, comm_recv},
     {0x80000298u, comm_query},
+    {0x80000378u, bios_get_info},
+    {MPE_MINI_VEC - 8, comm_recv},    /* MINIcommrecv */
+    {MPE_MINI_VEC - 12, mini_recv_query},
+    {MPE_MINI_VEC - 16, mini_send},
     {0x80000340u, ok0},               /* MPEStop: ponytail, a running host thread cannot be stopped */
     {0x80000348u, mpe_run},
     {0x80000358u, mpe_read_register},
