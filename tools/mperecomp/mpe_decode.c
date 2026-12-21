@@ -5,6 +5,15 @@
 
 #include "mpe_forms.inc"
 
+/* Forms the SDK assembler accepts but its disassembler prints as .dc.w, so
+ * the measured table cannot have them. Encodings from llama:
+ * rti (rzi1),nop = $f233, rti (rzi2),nop = $f235 (end-of-packet bit set). */
+static const uint64_t hand_v[] = {0x2ull}, hand_e[] = {0x2ull};
+static const mpe_form_t hand_forms[] = {
+    {2,0xffffull,0xf233ull,1,{15},hand_v,hand_e,"rti",3,{{OP_CONST,0,0,"",0,0,0,0,0},{OP_CONST,0,0,"rzi1",0,0,0,0,0},{OP_CONST,0,0,"nop",0,0,0,0,0}}},
+    {2,0xffffull,0xf235ull,1,{15},hand_v,hand_e,"rti",3,{{OP_CONST,0,0,"",0,0,0,0,0},{OP_CONST,0,0,"rzi2",0,0,0,0,0},{OP_CONST,0,0,"nop",0,0,0,0,0}}},
+};
+
 static uint32_t field(uint64_t v, const uint8_t *bits, int n) {
     uint32_t f = 0;
     for (int i = 0; i < n; i++) f |= (uint32_t)((v >> bits[i]) & 1) << i;
@@ -90,6 +99,13 @@ int mpe_decode(const uint8_t *p, size_t avail, uint32_t addr, uint32_t pkt, mpe_
             out->dec = (uint8_t)(((r[1] >> 1) & 1) | ((r[1] & 1) << 1));
         return 0;
     }
+    for (int j = 0; j < 2 && avail >= 2; j++)
+        if ((uint32_t)(p[0] << 8 | p[1]) == hand_forms[j].match) {
+            memset(out, 0, sizeof *out);
+            for (int k = 0; k < 3; k++) { out->name[k] = hand_forms[j].ops[k].tmpl; out->val[k] = -1; }
+            out->form = &hand_forms[j]; out->addr = addr; out->len = 2; out->ends = 1;
+            return 0;
+        }
     return -1;
 }
 

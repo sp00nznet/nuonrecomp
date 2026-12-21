@@ -24,12 +24,15 @@ int main(int argc, char **argv) {
     nuon_image_t img; char err[128];
     if (nuon_parse(buf, size, &img, err, sizeof err)) { fprintf(stderr, "%s: %s\n", argv[1], err); return 1; }
     static mpe_t m;
-    if (mpe_init(&m)) { fprintf(stderr, "out of memory\n"); return 1; }
+    /* the program runs on MPE 3, the one with caches */
+    if (mpe_init(&m, 3)) { fprintf(stderr, "out of memory\n"); return 1; }
     for (int i = 0; i < img.nsects; i++)
         if (img.sect[i].file_off && mpe_load(&m, img.sect[i].vaddr, img.coff + img.sect[i].file_off, img.sect[i].size))
             fprintf(stderr, "section %s at 0x%08x does not fit in memory\n", img.sect[i].name, img.sect[i].vaddr);
     if (iso) mpe_bios_set_disc(f); else fclose(f);
-    mpe_call(&m, mpe_entry);
+    mpe_start_clock();
+    mpe_call(&m, mpe_units[0].entry);
+    mpe_trampoline(&m);
     fprintf(stderr, "mpe: entry returned after %llu calls\n", (unsigned long long)m.calls);
     mpe_free(&m);
     return 0;

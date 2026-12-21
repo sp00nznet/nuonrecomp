@@ -16,9 +16,12 @@ typedef struct {
     int outside;          /* call targets outside every section (BIOS, other MPEs) */
     uint32_t code_bytes;  /* bytes reached as code */
     uint32_t sect_bytes;  /* bytes in the sections that code was found in */
+    uint32_t *ext; int next;   /* jump and call targets outside the image */
 } mpe_flow_t;
 
 int mpe_flow(const nuon_image_t *img, uint32_t entry, mpe_flow_t *out);
+/* the same, with extra entry points (e.g. targets other units jump to) */
+int mpe_flow_seeded(const nuon_image_t *img, uint32_t entry, const uint32_t *seeds, int nseeds, mpe_flow_t *out);
 void mpe_flow_free(mpe_flow_t *f);
 
 /* helpers shared with the emitter */

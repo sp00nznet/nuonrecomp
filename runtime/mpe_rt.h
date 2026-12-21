@@ -18,15 +18,41 @@ typedef struct {
     uint32_t cc, rz, rc0, rc1, rx, ry, ru, rv, sp, acshift, svshift;
 } mpe_regs_t;
 
+typedef void (*mpe_fn)(struct mpe *m);
+typedef struct { uint32_t addr; mpe_fn fn; } mpe_func_t;
+
+/* A unit of recompiled code: the program, or a blob it copies into an MPE
+ * (generated: mpe_units[0] is the program). */
+typedef struct {
+    const char *name;
+    const mpe_func_t *funcs; int nfuncs;     /* sorted */
+    uint32_t entry, src, size, vaddr;
+} mpe_unit_t;
+extern const mpe_unit_t mpe_units[];
+extern const int mpe_nunits;
+
 typedef struct mpe {
     mpe_regs_t g;
     uint32_t ctl[0x8000 / 4];        /* other control registers, $2050_0000.. */
-    uint8_t *local;                  /* $2000_0000-$204F_FFFF */
-    uint8_t *mainbus;                /* $4000_0000.. */
-    uint8_t *sysram;                 /* $8000_0000.. */
+    uint8_t *local;                  /* $2000_0000-$204F_FFFF, this MPE's own */
+    uint8_t *mainbus;                /* $4000_0000.., shared */
+    uint8_t *sysram;                 /* $8000_0000.., shared */
+    int id;                          /* MPE number = comm bus id */
+    const mpe_unit_t *unit;          /* the code it was started with */
+    struct { uint32_t vaddr, size, src; } loads[16];   /* what was copied into local memory, from where */
+    uint32_t rstack[256]; int rsp;   /* return addresses of the calls in progress */
+    uint32_t jump;                   /* a jump out of a function, run at the nearest call site */
+    volatile int running;
+    uint32_t recv[4], recv_src, recv_info;   /* comm bus receive buffer */
+    volatile int recv_full;
+    int recv_offered;                /* the BIOS comm handlers have seen this packet */
+    volatile int settling;           /* started, not yet at its first loop back-edge */
     uint32_t unmapped;               /* accesses outside every region */
     uint64_t calls;
 } mpe_t;
+
+#define MPE_COUNT 4
+extern mpe_t *mpe_all[MPE_COUNT];
 
 #define MPE_LOCAL_SIZE   0x00500000u
 #define MPE_MAINBUS_SIZE 0x01000000u
@@ -39,13 +65,31 @@ typedef struct mpe {
  * reads all of its sources before writing. */
 #define MPE_SNAP1 const mpe_regs_t *o = &m->g; (void)o
 
-typedef void (*mpe_fn)(mpe_t *m);
-typedef struct { uint32_t addr; mpe_fn fn; } mpe_func_t;
-extern const mpe_func_t mpe_funcs[];   /* generated, sorted */
-extern const int mpe_nfuncs;
-extern const uint32_t mpe_entry;
+/* Calls keep a shadow stack of return addresses. An rts or jmp to any other
+ * address is a jump: the function returns and the nearest call site runs the
+ * target (mpe_trampoline), so chains of jumps do not grow the C stack. */
+#define MPE_ENTER(m, ret) ((m)->rstack[(m)->rsp++ & 255] = (ret))
+#define MPE_LEAVE(m) do { if ((m)->jump) mpe_trampoline(m); (m)->rsp--; } while (0)
+void mpe_trampoline(mpe_t *m);
+void mpe_call_ret(mpe_t *m, uint32_t a);       /* call and run it to its return, for host code */
+void mpe_note_load(mpe_t *m, uint32_t vaddr, uint32_t size, uint32_t src);
+int  mpe_dma(mpe_t *m, uint32_t cmd);          /* run a DMA command block in m's memory */
 
-int  mpe_init(mpe_t *m);
+/* Interrupts are taken between packets at loop back-edges. */
+#define MPE_POLL(m) do { if ((m)->ctl[0xd0 / 4] | (m)->recv_full | (m)->settling) mpe_poll(m); } while (0)
+void mpe_poll(mpe_t *m);
+extern volatile uint32_t mpe_fields;          /* video fields since start, 60 a second */
+void mpe_start_clock(void);                   /* raises the video (60 Hz) and timer 0 (200 Hz) interrupts on MPE 3 */
+void mpe_bios_irq(mpe_t *m);
+void mpe_video_channel(uint32_t flags, uint32_t base, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+void mpe_video_base(uint32_t flags, uint32_t base);
+void mpe_video_field(mpe_t *m, uint32_t field);   /* show the main channel: mpe_video.c */
+int  mpe_pixel_dma(mpe_t *m, const uint32_t c[5]);   /* flags, base, x, y, MPE address or pixel */
+int  mpe_minibios(mpe_t *from, const uint32_t p[4], uint32_t info);   /* MPE 0 while no code runs there */                  /* the BIOS's level-1 handler on the program's MPE: mpe_bios.c */
+
+int  mpe_init(mpe_t *m, int id);
+int  mpe_start(int id, uint32_t pc);          /* MPERun: run MPE id on its own thread */
+int  mpe_comm_send(mpe_t *from, int target, const uint32_t p[4], uint32_t info);
 void mpe_free(mpe_t *m);
 int  mpe_load(mpe_t *m, uint32_t addr, const uint8_t *data, uint32_t len);
 
@@ -60,6 +104,7 @@ void mpe_jump(mpe_t *m, uint32_t addr);       /* jump out of the current functio
 void mpe_return(mpe_t *m, uint32_t rz);
 void mpe_rti(mpe_t *m);
 void mpe_trap(mpe_t *m, uint32_t pc, const char *what);
+void mpe_halt(mpe_t *m);                      /* halt: the MPE stops */
 void mpe_bios(mpe_t *m, uint32_t addr);       /* call outside the program: mpe_bios.c */
 uint8_t *mpe_host(mpe_t *m, uint32_t a, uint32_t n);   /* host pointer to n plain bytes, or NULL */
 

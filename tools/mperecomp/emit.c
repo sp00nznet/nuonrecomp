@@ -36,7 +36,7 @@ static const char *const COND[] = {"ne", "eq", "lt", "le", "gt", "ge", "c0ne", "
 
 /* control registers, offsets from $2050_0000 (NUON architecture manual) */
 static const struct { const char *name; uint32_t off; } CTL[] = {
-    {"mpectl",0x000},{"excepsrc",0x010},{"excepclr",0x020},{"excephalten",0x030},{"cc",0x040},
+    {"mpectl",0x000},{"excepsrc",0x010},{"excepclr",0x020},{"excephalten",0x030},{"cc",0x040},{"rcc",0x040},
     {"pcfetch",0x050},{"pcroute",0x060},{"pcexec",0x070},{"rz",0x080},{"rzi1",0x090},{"rzi2",0x0a0},
     {"intvec1",0x0b0},{"intvec2",0x0c0},{"intsrc",0x0d0},{"intclr",0x0e0},{"intctl",0x0f0},
     {"inten1",0x100},{"inten1set",0x110},{"inten1clr",0x120},{"inten2sel",0x130},{"rc0",0x1e0},
@@ -101,16 +101,23 @@ static void parse_ecu(const char *txt, ecu_t *e) {
     }
 }
 
-/* The 32-bit ld_s/st_s/ld_sv/st_sv forms carry a 13-bit address field (insn
- * bits 0-7 low, 21-25 high). The disassembler names only control registers
- * and prints ??register for the rest, so decode the field itself. Bit layout
- * measured with the SDK assembler: field bits 8-12 are address bits 2-6,
- * bits 0-5 address bits 7-12, bits 6-7 pick the region (dtrom, dtram,
- * control registers; ponytail: 11 is assumed to be $2060_0000, never seen). */
-static int64_t strtab_addr(const mpe_opdef_t *o, uint32_t f) {
+/* The 32-bit ld_s/st_s/ld_sv/st_sv/ld_v/st_v/st_p forms carry a 13-bit
+ * address field (insn bits 0-7 low, 21-25 high). The disassembler names only
+ * control registers and prints ??register for the rest, so decode the field
+ * itself. Layout measured with the SDK assembler: the field counts in units
+ * of the access size, field bits 8-12 are the low 5 bits of the count and
+ * bits 0-5 the next 6, bits 6-7 pick the region (dtrom, dtram, control
+ * registers; ponytail: 11 is assumed to be $2060_0000, never seen). */
+static int64_t strtab_addr(const mpe_opdef_t *o, uint32_t x, const char *mn) {
     static const uint32_t region[4] = {0x20000000u, 0x20100000u, 0x20500000u, 0x20600000u};
-    if (o->nbits != 13) return -1;
-    return region[f >> 6 & 3] | (f >> 8 & 31) << 2 | (f & 63) << 7;
+    uint32_t size = strstr(mn, "_sv") ? 8 : strstr(mn, "_v") ? 16 : strstr(mn, "_p") || strstr(mn, "_w") ? 2 : 4;
+    uint32_t raw = 0;                     /* the field back at its instruction bits */
+    for (int j = 0; j < o->nbits; j++) {
+        if (o->bits[j] > 25 || (o->bits[j] > 7 && o->bits[j] < 21)) return -1;
+        raw |= (x >> j & 1u) << o->bits[j];
+    }
+    uint32_t f = (raw & 0xFF) | (raw >> 21 & 31) << 8;
+    return region[f >> 6 & 3] | ((f & 63) << 5 | (f >> 8 & 31)) * size;
 }
 
 /* operand -> kind letter and C argument; 0 if unknown */
@@ -135,7 +142,7 @@ static int operand(const mpe_insn_t *in, int opk, const char *op, char *kind, ch
         if (!strcmp(op, CTL[i].name)) { *kind = 'k'; snprintf(arg, n, "0x%08xu", 0x20500000u + CTL[i].off); return 1; }
     if (op[0] >= 'a' && op[0] <= 'z' || op[0] == '?') {     /* a control register we have no address for */
         int64_t a = -1;
-        if (opk < in->form->nops && in->form->ops[opk].kind == OP_STRTAB) a = strtab_addr(&in->form->ops[opk], (uint32_t)in->val[opk]);
+        if (opk < in->form->nops && in->form->ops[opk].kind == OP_STRTAB) a = strtab_addr(&in->form->ops[opk], (uint32_t)in->val[opk], in->form->mn);
         *kind = 'k';
         if (a >= 0) snprintf(arg, n, "0x%08xu", (uint32_t)a);
         else { snprintf(arg, n, "MPE_CTL_UNKNOWN"); (*unknown_ctl)++; }
@@ -183,6 +190,8 @@ static void emit_ops(FILE *f, const pkt_t *p, stats_t *st) {
         if (p->in[i].dec & 2) fprintf(f, "\top_dec_rc1(m, o);\n");
     }
 }
+
+static const char *pfx = "";    /* function-name prefix of the unit being emitted */
 
 /* ---- per-function local walk ---- */
 typedef struct {
@@ -269,7 +278,7 @@ static void emit_slots(FILE *f, const pkt_t slot[2], int nop, stats_t *st) {
 static void emit_fn(FILE *f, fn_t *w, uint32_t entry, stats_t *st) {
     walk_fn(w, entry);
     qsort(w->list, w->nlist, 4, cmp_u32);
-    fprintf(f, "void f_%08x(mpe_t *m) {\n\tgoto L_%08x;\n", entry, entry);
+    fprintf(f, "void f_%s%08x(mpe_t *m) {\n\tgoto L_%08x;\n", pfx, entry, entry);
     for (int i = 0; i < w->nlist; i++) {
         pkt_t p, slot[2];
         uint32_t a = w->list[i];
@@ -290,9 +299,11 @@ static void emit_fn(FILE *f, fn_t *w, uint32_t entry, stats_t *st) {
                 else {
                     fprintf(f, "\t\tm->g.rz = 0x%08xu;\n", ret);
                     emit_slots(f, slot, e.nop, st);
+                    fprintf(f, "\t\tMPE_ENTER(m, 0x%08xu);\n", ret);
                     if (e.reg >= 0) fprintf(f, "\t\tmpe_call(m, t_);\n");
-                    else if (is_func(w->flow, e.target)) fprintf(f, "\t\tf_%08x(m);\n", e.target);
+                    else if (is_func(w->flow, e.target)) fprintf(f, "\t\tf_%s%08x(m);\n", pfx, e.target);
                     else fprintf(f, "\t\tmpe_call(m, 0x%08xu);\n", e.target);
+                    fprintf(f, "\t\tMPE_LEAVE(m);\n");
                     fprintf(f, "\t\tgoto L_%08x;\n", ret);
                 }
             } else {
@@ -300,7 +311,7 @@ static void emit_fn(FILE *f, fn_t *w, uint32_t entry, stats_t *st) {
                 if (e.kind == 'r') fprintf(f, "\t\tmpe_return(m, t_); return;\n");
                 else if (e.kind == 'i') fprintf(f, "\t\tmpe_rti(m); return;\n");
                 else if (e.reg >= 0) fprintf(f, "\t\tmpe_jump(m, t_); return;\n");
-                else if (has(w, e.target)) fprintf(f, "\t\tgoto L_%08x;\n", e.target);
+                else if (has(w, e.target)) fprintf(f, e.target <= a ? "\t\tMPE_POLL(m); goto L_%08x;\n" : "\t\tgoto L_%08x;\n", e.target);   /* interrupts land on back-edges */
                 else fprintf(f, "\t\tmpe_jump(m, 0x%08xu); return;\n", e.target);
             }
             fprintf(f, "\t}\n");
@@ -314,34 +325,53 @@ static void emit_fn(FILE *f, fn_t *w, uint32_t entry, stats_t *st) {
     clear(w);
 }
 
-int mpe_emit(const nuon_image_t *img, const mpe_flow_t *flow, const char *outdir, int nfiles) {
-    fn_t w = { img, flow };
+int mpe_emit(const mpe_unit_in_t *u, int nu, const char *outdir, int nfiles) {
+    fn_t w = {0};
     stats_t st = {0};
     char path[1024];
     FILE *f = NULL;
-    for (int n = 0, i = 0; n < nfiles; n++) {      /* a fixed file count, so build systems know the outputs */
+    long long total = 0, done = 0;
+    for (int k = 0; k < nu; k++) total += u[k].flow.nfuncs;
+    int k = 0, i = 0;
+    for (int n = 0; n < nfiles; n++) {      /* a fixed file count, so build systems know the outputs */
         snprintf(path, sizeof path, "%s/code_%03d.c", outdir, n);
         if (!(f = fopen(path, "w"))) { fprintf(stderr, "mperecomp: cannot write %s\n", path); return -1; }
         fprintf(f, "/* generated by mperecomp emit; do not commit */\n#include \"mpe_ops.h\"\n#include \"funcs.h\"\n\n");
-        for (; i < (int)((long long)flow->nfuncs * (n + 1) / nfiles); i++) emit_fn(f, &w, flow->funcs[i], &st);
+        for (; done < total * (n + 1) / nfiles; done++, i++) {
+            while (i >= u[k].flow.nfuncs) { i = 0; k++; }
+            if (w.img != &u[k].img) {           /* next unit */
+                for (int s = 0; s < NUON_MAX_SECTS; s++) { free(w.seen[s]); w.seen[s] = NULL; }
+                w.img = &u[k].img; w.flow = &u[k].flow; pfx = u[k].prefix;
+            }
+            emit_fn(f, &w, u[k].flow.funcs[i], &st);
+        }
         fclose(f);
     }
     snprintf(path, sizeof path, "%s/funcs.h", outdir);
     if (!(f = fopen(path, "w"))) return -1;
     fprintf(f, "/* generated by mperecomp emit */\n#include \"mpe_rt.h\"\n");
-    for (int i = 0; i < flow->nfuncs; i++) fprintf(f, "void f_%08x(mpe_t *m);\n", flow->funcs[i]);
+    for (k = 0; k < nu; k++)
+        for (i = 0; i < u[k].flow.nfuncs; i++) fprintf(f, "void f_%s%08x(mpe_t *m);\n", u[k].prefix, u[k].flow.funcs[i]);
     fclose(f);
     snprintf(path, sizeof path, "%s/funcs.c", outdir);
     if (!(f = fopen(path, "w"))) return -1;
-    fprintf(f, "/* generated by mperecomp emit */\n#include \"funcs.h\"\nconst mpe_func_t mpe_funcs[] = {\n");
-    for (int i = 0; i < flow->nfuncs; i++) fprintf(f, "\t{0x%08xu, f_%08x},\n", flow->funcs[i], flow->funcs[i]);
-    fprintf(f, "};\nconst int mpe_nfuncs = %d;\nconst uint32_t mpe_entry = 0x%08xu;\n", flow->nfuncs, img->entry);
+    fprintf(f, "/* generated by mperecomp emit */\n#include \"funcs.h\"\n");
+    for (k = 0; k < nu; k++) {
+        fprintf(f, "static const mpe_func_t funcs_%d[] = {\n", k);
+        for (i = 0; i < u[k].flow.nfuncs; i++) fprintf(f, "\t{0x%08xu, f_%s%08x},\n", u[k].flow.funcs[i], u[k].prefix, u[k].flow.funcs[i]);
+        fprintf(f, "};\n");
+    }
+    fprintf(f, "const mpe_unit_t mpe_units[] = {\n");
+    for (k = 0; k < nu; k++)
+        fprintf(f, "\t{\"%s\", funcs_%d, %d, 0x%08xu, 0x%08xu, 0x%08xu, 0x%08xu},\n", u[k].name, k, u[k].flow.nfuncs,
+                u[k].img.entry, u[k].src, u[k].size, u[k].img.sect[0].vaddr);
+    fprintf(f, "};\nconst int mpe_nunits = %d;\n", nu);
     fclose(f);
     qsort(shapes, nshapes, sizeof *shapes, by_count);
     snprintf(path, sizeof path, "%s/shapes.txt", outdir);
-    if ((f = fopen(path, "w"))) { for (int i = 0; i < nshapes; i++) fprintf(f, "%7d %s\n", shapes[i].n, shapes[i].key); fclose(f); }
-    printf("%d functions -> %s (%d shapes, %d unknown control registers, %d unparsed operands, %d traps)\n",
-           flow->nfuncs, outdir, nshapes, st.unknown_ctl, st.bad_ops, st.traps);
+    if ((f = fopen(path, "w"))) { for (int j = 0; j < nshapes; j++) fprintf(f, "%7d %s\n", shapes[j].n, shapes[j].key); fclose(f); }
+    printf("%lld functions in %d unit%s -> %s (%d shapes, %d unknown control registers, %d unparsed operands, %d traps)\n",
+           total, nu, nu == 1 ? "" : "s", outdir, nshapes, st.unknown_ctl, st.bad_ops, st.traps);
     for (int s = 0; s < NUON_MAX_SECTS; s++) free(w.seen[s]);
     free(w.list); free(w.touched); free(shapes); shapes = NULL; nshapes = capshapes = 0;
     return 0;

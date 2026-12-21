@@ -55,7 +55,7 @@ static int usage(void) {
                     "       mperecomp extract <disc.iso|NUON.CD|nuon.run> <out.cof>\n"
                     "       mperecomp dis <file> [addr] [bytes] [--each]\n"
                     "       mperecomp funcs <file> [--list]\n"
-                    "       mperecomp emit <file> <outdir>\n");
+                    "       mperecomp emit <file> <outdir> [--blob name:src:size:vaddr:entry]...\n");
     return 2;
 }
 
@@ -96,10 +96,66 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (strcmp(argv[1], "emit") == 0 && argc >= 4) {
-        mpe_flow_t f;
-        mpe_flow(&img, img.entry, &f);
-        int r = mpe_emit(&img, &f, argv[3], MPE_EMIT_FILES);
-        mpe_flow_free(&f);
+        /* --blob name:src:size:vaddr:entry  code the program copies to an MPE */
+        mpe_unit_in_t u[33] = {{"program", "", img}};
+        int nu = 1;
+        for (int i = 4; i + 1 < argc && nu < 33; i += 2) {
+            if (strcmp(argv[i], "--blob")) continue;
+            static char names[32][32], prefixes[32][40];
+            unsigned src, size, vaddr, entry;
+            if (sscanf(argv[i + 1], "%31[^:]:%x:%x:%x:%x", names[nu - 1], &src, &size, &vaddr, &entry) != 5) {
+                fprintf(stderr, "mperecomp: --blob wants name:src:size:vaddr:entry (hex)\n");
+                return 1;
+            }
+            int s = mpe_sect_of(&img, src);
+            if (s < 0 || src - img.sect[s].vaddr + size > img.sect[s].size) {
+                fprintf(stderr, "mperecomp: blob %s at %08x+%x is not inside the program\n", names[nu - 1], src, size);
+                return 1;
+            }
+            snprintf(prefixes[nu - 1], sizeof prefixes[0], "%s_", names[nu - 1]);
+            mpe_unit_in_t *b = &u[nu++];
+            b->name = names[nu - 2]; b->prefix = prefixes[nu - 2]; b->src = src; b->size = size;
+            b->img = img;
+            b->img.nsects = 1; b->img.entry = entry;
+            b->img.sect[0] = img.sect[s];
+            b->img.sect[0].file_off += src - img.sect[s].vaddr;
+            b->img.sect[0].vaddr = vaddr; b->img.sect[0].size = size;
+        }
+        /* A unit may jump into another (an overlay branching back into the
+         * resident loop): those targets become functions of the unit that
+         * holds them. Repeat until no unit gains an entry point. */
+        /* Overlays that share a load address never call each other: a
+         * target only seeds units at another address. */
+        uint32_t *seeds[33] = {0}; int nseeds[33] = {0};
+        for (int k = 0; k < nu; k++) mpe_flow(&u[k].img, u[k].img.entry, &u[k].flow);
+        for (int again = nu > 1; again; ) {
+            again = 0;
+            int grew[33] = {0};
+            for (int j = 0; j < nu; j++)
+                for (int x = 0; x < u[j].flow.next; x++)
+                    for (int k = 1; k < nu; k++) {   /* the program's own discovery is already complete */
+                        uint32_t t = u[j].flow.ext[x];
+                        if (k == j || u[k].img.sect[0].vaddr == u[j].img.sect[0].vaddr || mpe_sect_of(&u[k].img, t) < 0) continue;
+                        int known = 0;
+                        for (int y = 0; y < nseeds[k]; y++) known |= seeds[k][y] == t;
+                        if (known) continue;
+                        seeds[k] = realloc(seeds[k], (nseeds[k] + 1) * 4); seeds[k][nseeds[k]++] = t; grew[k] = again = 1;
+                    }
+            for (int k = 1; k < nu; k++)
+                if (grew[k]) {
+                    mpe_flow_free(&u[k].flow);
+                    mpe_flow_seeded(&u[k].img, u[k].img.entry, seeds[k], nseeds[k], &u[k].flow);
+                }
+        }
+        for (int k = 0; k < nu; k++) free(seeds[k]);
+        if (getenv("MPERECOMP_DEBUG"))
+            for (int k = 0; k < nu; k++) {
+                fprintf(stderr, "%s: %d functions, outside:", u[k].name, u[k].flow.nfuncs);
+                for (int j = 0; j < u[k].flow.next; j++) fprintf(stderr, " %08x", u[k].flow.ext[j]);
+                fprintf(stderr, "\n");
+            }
+        int r = mpe_emit(u, nu, argv[3], MPE_EMIT_FILES);
+        for (int k = 0; k < nu; k++) mpe_flow_free(&u[k].flow);
         return r ? 1 : 0;
     }
     if (strcmp(argv[1], "dis") == 0) {

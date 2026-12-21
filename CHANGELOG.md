@@ -29,7 +29,33 @@
 - `emit` decodes the 32-bit `ld_s`/`st_s` address field itself; the
   disassembler prints `??register` for local addresses it has no name for.
 
+- All four MPEs. Code a game loads into another MPE (`MPELoad`, DMA) is
+  recompiled as its own unit: `nuon_recomp(target cof BLOBS
+  name:src:size:vaddr:entry ...)`. Each MPE runs on a host thread; calls go
+  to the unit last loaded over the address, so overlays sharing an address
+  work. A missing unit prints the `BLOBS` line to add.
+- Comm bus (send, receive, `comminfo`, the level-triggered receive
+  interrupt), interrupts (`intsrc`/`inten1`/`intctl`, level 1 and 2, `rti`),
+  linear and pixel DMA between MPEs and SDRAM.
+- BIOS: `MPEAlloc`/`MPELoad`/`MPERun`/`MPEStop`, register access, comm bus
+  calls, `IntSetVector`/`IntGetVector` with a 60 Hz video and 200 Hz timer
+  interrupt, a real `VidSync`, `DMABiLinear`, and the MiniBIOS packets on
+  MPE 0 that load code (`$c0`) and answer `$af`.
+- Video output (`runtime/mpe_video.c`): the main channel's bitmap in a
+  window, `MPE_HEADLESS=1`, and `MPE_SHOT=f.bmp MPE_SHOT_AT=n` to write a
+  frame.
+- Pixel loads and stores (`runtime/mpe_pixel.h`), `dotp`, `mul_p`, small
+  vector ops, `push`/`pop` of vectors, `range`, `addr Rn`, `ld_w` absolute.
+- Discovery: callbacks passed to the BIOS, `switch` jump tables, and code
+  after a `jsr` whose delay slot holds a branch.
+
 ### Fixed
+- A branch in the delay slots of a taken `jsr` ended the walk; a taken
+  branch ignores branches in its slots (arch.pdf), so the return point is
+  now walked.
+- Small-vector shifts: the disassembler prints `>>#16/24/32/30` as
+  `#0/8/16/14`.
+- Signed chroma loaded from a pixel was not sign-extended.
 - `asl #n` shifted the wrong way: the disassembler prints the shift count
   negated (`asl #4` prints as `asl #$fffffffc`).
 - `mpe_host` accepted any request longer than a region (unsigned underflow).

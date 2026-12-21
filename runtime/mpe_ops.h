@@ -50,6 +50,7 @@ static inline void sub_(mpe_t *m, int d, uint32_t a, uint32_t b) {
 #define op_add_irr(m, o, n, j, k)   add_(m, k, n, R(j))
 #define op_add_rrr(m, o, i, j, k)   add_(m, k, R(i), R(j))
 #define op_add_rsr(m, o, i, s, k)   add_(m, k, R(k), ashv(R(i), s))
+#define op_add_isr(m, o, n, s, k)   add_(m, k, R(k), ashv(n, s))
 #define op_sub_rr(m, o, i, k)       sub_(m, k, R(k), R(i))
 #define op_sub_ir(m, o, n, k)       sub_(m, k, R(k), n)
 #define op_sub_irr(m, o, n, j, k)   sub_(m, k, R(j), n)
@@ -75,6 +76,7 @@ static inline void subwc_(mpe_t *m, const mpe_regs_t *o, int d, uint32_t a, uint
          ((uint64_t)a < (uint64_t)b + c ? CC_C : 0) | (((a ^ b) & (a ^ r)) >> 31 ? CC_V : 0));
 }
 #define op_addwc_ir(m, o, n, k)       addwc_(m, o, k, R(k), n)
+#define op_subwc_ir(m, o, n, k)       subwc_(m, o, k, R(k), n)
 #define op_addwc_rrr(m, o, i, j, k)   addwc_(m, o, k, R(i), R(j))
 #define op_subwc_rrr(m, o, i, j, k)   subwc_(m, o, k, R(j), R(i))
 
@@ -173,6 +175,7 @@ static inline void mul_(mpe_t *m, int d, uint32_t a, uint32_t b, int s) {
 #define op_mul_rrsr(m, o, i, j, s, k)   mul_(m, k, R(i), R(j), s)
 #define op_mul_irsr(m, o, n, j, s, k)   mul_(m, k, n, R(j), s)
 #define op_mul_rrSr(m, o, i, j, q, k)   mul_(m, k, R(i), R(j), sx7(R(q)))
+#define op_mul_irSr(m, o, n, j, q, k)   mul_(m, k, n, R(j), sx7(R(q)))
 #define op_addm_rrr(m, o, i, j, k)      W(k, R(i) + R(j))
 #define op_subm_rrr(m, o, i, j, k)      W(k, R(j) - R(i))
 
@@ -185,6 +188,35 @@ static inline void op_mul_sv_vv(mpe_t *m, const mpe_regs_t *o, int i, int k) {
     for (int e = 0; e < 4; e++) W(4 * k + e, p[e]);
 }
 #define op_mul_sv_vv op_mul_sv_vv
+/* Small vector and pixel multiply shifts: the source's >>#16/24/32/30 print
+ * as #0/8/16/14 (the assembler, measured), a left shift of 16 - p of the
+ * 16x16 product. */
+#define SV_SHL(p) (16 - (p))
+/* dotp Vi,Vj,>>#m,Sk: sum of the four high-half products */
+static inline void op_dotp_vvsr(mpe_t *m, const mpe_regs_t *o, int i, int j, int s, int k) {
+    uint32_t sum = 0;
+    for (int e = 0; e < 4; e++) sum += (uint32_t)((int32_t)(int16_t)(R(4 * i + e) >> 16) * (int16_t)(R(4 * j + e) >> 16));
+    W(k, sum << SV_SHL(s));
+}
+/* mul_p Si,Vj,>>#m,Vk: the high half of Si times elements 0-2 of Vj */
+static inline void op_mul_p_rvsv(mpe_t *m, const mpe_regs_t *o, int i, int j, int s, int k) {
+    int32_t a = (int16_t)(R(i) >> 16);
+    uint32_t p[3];
+    for (int e = 0; e < 3; e++) p[e] = (uint32_t)(a * (int16_t)(R(4 * j + e) >> 16)) << SV_SHL(s);
+    for (int e = 0; e < 3; e++) W(4 * k + e, p[e]);
+}
+#define op_mul_p_rvsv op_mul_p_rvsv
+#define op_dotp_vvsr op_dotp_vvsr
+/* add_sv Vi,Vk: Vk += Vi in the high halves */
+static inline void op_add_sv_vv(mpe_t *m, const mpe_regs_t *o, int i, int k) {
+    for (int e = 0; e < 4; e++) W(4 * k + e, (uint32_t)((R(4 * k + e) >> 16) + (R(4 * i + e) >> 16)) << 16);
+}
+#define op_add_sv_vv op_add_sv_vv
+/* sub_sv Vi,Vk: Vk -= Vi in the high halves */
+static inline void op_sub_sv_vv(mpe_t *m, const mpe_regs_t *o, int i, int k) {
+    for (int e = 0; e < 4; e++) W(4 * k + e, (uint32_t)((R(4 * k + e) >> 16) - (R(4 * i + e) >> 16)) << 16);
+}
+#define op_sub_sv_vv op_sub_sv_vv
 
 /* ---- MEM ---- */
 #define op_mv_s_ir(m, o, n, k)    W(k, n)
@@ -196,6 +228,7 @@ static inline void op_mv_v_vv(mpe_t *m, const mpe_regs_t *o, int j, int k) {
 #define op_ld_s_mr(m, o, a, k)    W(k, mpe_rd32(m, o, R(a) & ~3u))
 #define op_ld_s_kr(m, o, a, k)    W(k, mpe_rd32(m, o, a))
 #define op_ld_b_mr(m, o, a, k)    W(k, mpe_rd8(m, o, R(a)) << 24)
+#define op_ld_w_kr(m, o, a, k)    W(k, mpe_rd16(m, o, (a) & ~1u) << 16)
 #define op_ld_w_mr(m, o, a, k)    W(k, mpe_rd16(m, o, R(a) & ~1u) << 16)
 #define op_st_s_rm(m, o, s, a)    mpe_wr32(m, R(a) & ~3u, R(s))
 #define op_st_s_rk(m, o, s, a)    mpe_wr32(m, a, R(s))
@@ -222,6 +255,9 @@ static inline void st_sv_(mpe_t *m, const mpe_regs_t *o, uint32_t a, int v) {
 #define op_st_v_vm(m, o, v, a)    st_v_(m, o, R(a), v)
 #define op_ld_sv_kv(m, o, a, v)   ld_sv_(m, o, a, v)
 #define op_st_sv_vk(m, o, v, a)   st_sv_(m, o, a, v)
+#define op_st_v_vk(m, o, v, a)    st_v_(m, o, a, v)
+#define op_ld_sv_mv(m, o, a, v)   ld_sv_(m, o, R(a), v)
+#define op_st_sv_vm(m, o, v, a)   st_sv_(m, o, R(a), v)
 
 /* push pre-decrements sp by 16, pop post-increments */
 static inline void op_push_v(mpe_t *m, const mpe_regs_t *o, int v) {
@@ -234,6 +270,36 @@ static inline void op_pop_v(mpe_t *m, const mpe_regs_t *o, int v) {
     m->g.sp = o->sp + 16;
 }
 #define op_pop_v op_pop_v
+/* push r0,rcc,rzi2,rz: one vector of a scalar and three control registers */
+static inline void op_push_rkkk(mpe_t *m, const mpe_regs_t *o, int r, uint32_t a, uint32_t b, uint32_t c) {
+    uint32_t sp = o->sp - 16;
+    mpe_wr32(m, sp, R(r)); mpe_wr32(m, sp + 4, mpe_rd32(m, o, a));
+    mpe_wr32(m, sp + 8, mpe_rd32(m, o, b)); mpe_wr32(m, sp + 12, mpe_rd32(m, o, c));
+    m->g.sp = sp;
+}
+#define op_push_rkkk op_push_rkkk
+/* push Vk,rz / pop Vk,rz: elements 0-2 of Vk and the control register a (rz) */
+static inline void op_push_vk(mpe_t *m, const mpe_regs_t *o, int v, uint32_t a) {
+    uint32_t sp = o->sp - 16;
+    for (int e = 0; e < 3; e++) mpe_wr32(m, sp + 4 * e, R(4 * v + e));
+    mpe_wr32(m, sp + 12, mpe_rd32(m, o, a));
+    m->g.sp = sp;
+}
+#define op_push_vk op_push_vk
+static inline void op_pop_vk(mpe_t *m, const mpe_regs_t *o, int v, uint32_t a) {
+    uint32_t sp = o->sp;
+    for (int e = 0; e < 3; e++) W(4 * v + e, mpe_rd32(m, o, sp + 4 * e));
+    mpe_wr32(m, a, mpe_rd32(m, o, sp + 12));
+    m->g.sp = sp + 16;
+}
+#define op_pop_vk op_pop_vk
+static inline void op_pop_rkkk(mpe_t *m, const mpe_regs_t *o, int r, uint32_t a, uint32_t b, uint32_t c) {
+    uint32_t sp = o->sp;
+    W(r, mpe_rd32(m, o, sp)); mpe_wr32(m, a, mpe_rd32(m, o, sp + 4));
+    mpe_wr32(m, b, mpe_rd32(m, o, sp + 8)); mpe_wr32(m, c, mpe_rd32(m, o, sp + 12));
+    m->g.sp = sp + 16;
+}
+#define op_pop_rkkk op_pop_rkkk
 
 /* ---- RCU ---- */
 static inline void op_addr_ik(mpe_t *m, const mpe_regs_t *o, uint32_t n, uint32_t a) {
@@ -245,6 +311,20 @@ static inline void op_addr_ik(mpe_t *m, const mpe_regs_t *o, uint32_t n, uint32_
     }
 }
 #define op_addr_ik op_addr_ik
+#define op_addr_rk(m, o, i, a) op_addr_ik(m, o, R(i), a)
+/* mvr: write an index register (rx, ry, ru, rv) */
+#define op_mvr_ik(m, o, n, a)     mpe_wr32(m, a, n)
+#define op_mvr_rk(m, o, r, a)     mpe_wr32(m, a, R(r))
+/* range rI: modmi if the integer part is below 0, modge if it is at or past
+ * the range (xyrange/uvrange: x/u range in bits 25-16, y/v in bits 9-0) */
+static inline void op_range_k(mpe_t *m, const mpe_regs_t *o, uint32_t a) {
+    uint32_t idx = mpe_rd32(m, o, a), rng = mpe_rd32(m, o, (a & ~0x70u) == 0x20500200u ? 0x20500220u : 0x20500270u);
+    int32_t i = (int32_t)idx >> 16, r = (int32_t)((a & 0x10) ? rng & 0x3FF : rng >> 16 & 0x3FF);
+    m->g.cc = (o->cc & ~(uint32_t)(CC_MODGE | CC_MODMI)) | (i < 0 ? CC_MODMI : 0) | (i >= r ? CC_MODGE : 0);
+}
+#define op_range_k op_range_k
+#define op_breakpoint_(m, o)      ((void)0)
+#define op_halt_(m, o)            mpe_halt(m)
 static inline void op_dec_rc0(mpe_t *m, const mpe_regs_t *o) {
     m->g.rc0 = o->rc0 ? o->rc0 - 1 : 0;
     setf(m, CC_C0Z, m->g.rc0 ? 0 : CC_C0Z);
@@ -255,5 +335,7 @@ static inline void op_dec_rc1(mpe_t *m, const mpe_regs_t *o) {
     setf(m, CC_C1Z, m->g.rc1 ? 0 : CC_C1Z);
 }
 #define op_dec_rc1 op_dec_rc1
+
+#include "mpe_pixel.h"
 
 #endif
