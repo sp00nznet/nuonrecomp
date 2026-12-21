@@ -141,6 +141,8 @@ Button bits (`MPE_PAD`): A 4000, B 0008, Start 2000, Nuon 1000, d-pad right
 
 - Tempest 3000 runs its intro and attract mode, but the frame is covered in
   green stripes (a display or pixel-format mismatch).
+- Space Invaders XL's menu drops a letter or two per frame ("OPTIO S");
+  the in-game font is fine.
 - Ballistic draws copies of a glass-sphere sprite, in one horizontal band,
   that are never erased (also over the How to Play panel).
 - Audio (the MiniBIOS audio code is loaded, not run), chained and backward pixel DMA, the OSD channel.

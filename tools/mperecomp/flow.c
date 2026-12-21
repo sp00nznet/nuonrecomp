@@ -263,6 +263,11 @@ int mpe_flow_seeded(const nuon_image_t *img, uint32_t entry, const uint32_t *see
             for (uint32_t v = s->vaddr + 2; v - s->vaddr < s->size; v += 2) {
                 mpe_insn_t in;
                 if (!bit(&w, w.seen, i, v - 2, 0) || bit(&w, w.seen, i, v, 0)) continue;
+                /* zero fill (add r0,r0) is padding: Space Invaders XL aligns a
+                 * comm handler reached only through a pointer this way */
+                const uint8_t *z = img->coff + s->file_off;
+                while (v - s->vaddr + 2 <= s->size && !z[v - s->vaddr] && !z[v - s->vaddr + 1] && !bit(&w, w.seen, i, v + 2, 0)) v += 2;
+                if (v - s->vaddr + 2 > s->size || !z[v - s->vaddr - 2] && !z[v - s->vaddr - 1] && !z[v - s->vaddr] && !z[v - s->vaddr + 1]) continue;
                 if (mpe_decode(img->coff + s->file_off + (v - s->vaddr), s->vaddr + s->size - v, v, v, &in)) continue;
                 char t[128]; mpe_format(&in, t, sizeof t);
                 uint32_t c = v;                           /* past alignment padding */
