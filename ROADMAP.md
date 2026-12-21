@@ -2,8 +2,8 @@
 
 ## Next
 
-1. **Ballistic's level screen**: check the row of four blocks against the
-   real game.
+1. **Ballistic's sphere sprites**: copies in one band that are never
+   erased.
 2. **`DeviceDetect`, `BiosPoll`** and the audio calls, now that play reaches
    them.
 3. **netlab recipe** running `score.py --min` on both titles so a decoder

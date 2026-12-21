@@ -108,16 +108,20 @@ static void parse_ecu(const char *txt, ecu_t *e) {
  * of the access size, field bits 8-12 are the low 5 bits of the count and
  * bits 0-5 the next 6, bits 6-7 pick the region (dtrom, dtram, control
  * registers; ponytail: 11 is assumed to be $2060_0000, never seen). */
-static int64_t strtab_addr(const mpe_opdef_t *o, uint32_t x, const char *mn) {
+/* the address of a 13-bit field already back at its instruction bits */
+static uint32_t abs_addr(uint32_t raw, const char *mn) {
     static const uint32_t region[4] = {0x20000000u, 0x20100000u, 0x20500000u, 0x20600000u};
     uint32_t size = strstr(mn, "_sv") ? 8 : strstr(mn, "_v") ? 16 : strstr(mn, "_p") || strstr(mn, "_w") ? 2 : 4;
+    uint32_t f = (raw & 0xFF) | (raw >> 21 & 31) << 8;
+    return region[f >> 6 & 3] | ((f & 63) << 5 | (f >> 8 & 31)) * size;
+}
+static int64_t strtab_addr(const mpe_opdef_t *o, uint32_t x, const char *mn) {
     uint32_t raw = 0;                     /* the field back at its instruction bits */
     for (int j = 0; j < o->nbits; j++) {
         if (o->bits[j] > 25 || (o->bits[j] > 7 && o->bits[j] < 21)) return -1;
         raw |= (x >> j & 1u) << o->bits[j];
     }
-    uint32_t f = (raw & 0xFF) | (raw >> 21 & 31) << 8;
-    return region[f >> 6 & 3] | ((f & 63) << 5 | (f >> 8 & 31)) * size;
+    return abs_addr(raw, mn);
 }
 
 /* operand -> kind letter and C argument; 0 if unknown */
@@ -144,7 +148,21 @@ static int operand(const mpe_insn_t *in, int opk, const char *op, char *kind, ch
         if (!strcmp(op, CTL[i].name)) { *kind = 'k'; snprintf(arg, n, "0x%08xu", 0x20500000u + CTL[i].off); return 1; }
     if (op[0] >= 'a' && op[0] <= 'z' || op[0] == '?') {     /* a control register we have no address for */
         int64_t a = -1;
-        if (opk < in->form->nops && in->form->ops[opk].kind == OP_STRTAB) a = strtab_addr(&in->form->ops[opk], (uint32_t)in->val[opk], in->form->mn);
+        /* st_s #imm,addr (8 bytes): the prefix word carries the region (bits
+         * 3-4) and the low two bits of the count; measured with llama on
+         * every long address of dtrom, dtram and the control registers */
+        if (in->len == 8 && !strcmp(op, "??register") &&
+                 (!strcmp(in->form->mn, "st_s") || !strcmp(in->form->mn, "ld_s"))) {
+            uint32_t pw = (uint32_t)(in->raw >> 32), w = (uint32_t)in->raw;
+            static const uint32_t rg[4] = {0x20000000u, 0x20100000u, 0x20500000u, 0};
+            uint32_t cnt = ((w >> 5 & 7) << 5 | (w >> 21 & 31)) << 2 | (pw & 3);
+            if (rg[pw >> 3 & 3]) a = rg[pw >> 3 & 3] + 4 * cnt;
+        }
+        else if (opk < in->form->nops && in->form->ops[opk].kind == OP_STRTAB) a = strtab_addr(&in->form->ops[opk], (uint32_t)in->val[opk], in->form->mn);
+        /* forms the disassembler always prints as ??register (ld_w): the
+         * table has no field, so read the same bits from the word itself */
+        else if (opk < in->form->nops && in->form->ops[opk].kind == OP_CONST && in->len == 4 && !strcmp(op, "??register"))
+            a = abs_addr((uint32_t)in->raw, in->form->mn);
         *kind = 'k';
         if (a >= 0) snprintf(arg, n, "0x%08xu", (uint32_t)a);
         else { snprintf(arg, n, "MPE_CTL_UNKNOWN"); (*unknown_ctl)++; }
@@ -271,7 +289,7 @@ static void emit_slots(FILE *f, const pkt_t slot[2], int nop, stats_t *st) {
     if (nop) return;
     for (int i = 0; i < 2; i++) {
         if (slot[i].bad) { fprintf(f, "\t\tmpe_trap(m, 0x%08xu, \"delay slot\");\n", slot[i].addr); st->traps++; return; }
-        fprintf(f, "\t\t{ /* delay slot %08x */\n\t\t%s;\n", slot[i].addr, slot[i].n == 1 ? "MPE_SNAP1" : "MPE_SNAP");
+        fprintf(f, "\t\t{ /* delay slot %08x */ MPE_PC(0x%08xu);\n\t\t%s;\n", slot[i].addr, slot[i].addr, slot[i].n == 1 ? "MPE_SNAP1" : "MPE_SNAP");
         emit_ops(f, &slot[i], st);
         fprintf(f, "\t\t}\n");
     }
@@ -284,7 +302,7 @@ static void emit_fn(FILE *f, fn_t *w, uint32_t entry, stats_t *st) {
     for (int i = 0; i < w->nlist; i++) {
         pkt_t p, slot[2];
         uint32_t a = w->list[i];
-        fprintf(f, "L_%08x:;\n", a);
+        fprintf(f, "L_%08x:; MPE_PC(0x%08xu);\n", a, a);
         if (read_pkt(w->img, a, &p)) { fprintf(f, "\tmpe_trap(m, 0x%08xu, \"undecodable\"); return;\n", a); st->traps++; continue; }
         fprintf(f, "\t{\n\t%s;\n", p.n == 1 ? "MPE_SNAP1" : "MPE_SNAP");
         emit_ops(f, &p, st);

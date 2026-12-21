@@ -36,7 +36,9 @@ static uint8_t clamp8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); 
 /* ITU-R 601: studio-range Y. Chroma is offset by 128: games finish a frame
  * with chroma normalisation on (see mpe_pixel.h). */
 static uint32_t rgb(int y, int cr, int cb) {
-    y = (y - 16) * 298; cr -= 128; cb -= 128;
+    /* BT.601 gain, but black is Y = 0: Ballistic's own RGB -> YCrCb matrix
+     * adds no 16, and its frames only match its render target this way */
+    y *= 298; cr -= 128; cb -= 128;
     return (uint32_t)clamp8((y + 409 * cr + 128) >> 8) << 16 | (uint32_t)clamp8((y - 100 * cb - 208 * cr + 128) >> 8) << 8 |
            clamp8((y + 516 * cb + 128) >> 8);
 }
@@ -55,7 +57,7 @@ static int frame(mpe_t *m, uint32_t *out, int *w, int *h) {
             const uint8_t *p = row + x * bpp;
             if (p16) {
                 unsigned v = p[0] << 8 | p[1];
-                out[y * *w + x] = rgb((v >> 10 & 63) << 2, (v >> 5 & 31) << 3, (v & 31) << 3);
+                out[y * *w + x] = rgb((v >> 10 & 63) << 2 | 2, (v >> 5 & 31) << 3 | 4, (v & 31) << 3 | 4);   /* centre of each step */
             } else {
                 out[y * *w + x] = rgb(p[0], p[1], p[2]);
             }
@@ -162,6 +164,17 @@ void mpe_video_field(mpe_t *m, uint32_t field) {
             if (f) fclose(f);
         }
         shot = NULL;
+    }
+    static const char *rec; static uint32_t rec_from, rec_to;
+    if (!rec && getenv("MPE_RECORD")) {
+        rec = getenv("MPE_RECORD");
+        rec_from = getenv("MPE_RECORD_FROM") ? atoi(getenv("MPE_RECORD_FROM")) : 0;
+        rec_to = getenv("MPE_RECORD_TO") ? atoi(getenv("MPE_RECORD_TO")) : 0xFFFFFFFFu;
+    }
+    if (rec && field >= rec_from && field <= rec_to) {
+        char path[512];
+        snprintf(path, sizeof path, "%s/%06u.bmp", rec, field);
+        write_bmp(path, px, w, h);
     }
     if (!headless) show(px, w, h);
 }
