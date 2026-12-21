@@ -2,11 +2,13 @@
 
 ## Next
 
-1. **Decoder (`mperecomp dis`).** Finish measuring the encoding with the
-   oracle (packet end for every group, operand fields, 48/64-bit forms, `dec`
-   bit-fields), then write the decoder and a harness that scores it against
-   the oracle: the full 16-bit space, then every packet in each title's code.
-   The count goes in the README.
+1. **Decoder: control-register operands.** `ld_s`/`st_s`/`ld_sv`/... take a
+   control-register address field that prints as a name (`odmactl`,
+   `commrecv`) or `??register`. The generator handles it only where a seed
+   used that register, which is why Tempest 3000 sits at 86% while Ballistic
+   is at 100%. Fix: enumerate name fields in full (up to 16 bits) and key
+   forms without the head byte. Then a Tempest seeding round, and a netlab
+   recipe that runs `score.py --min` so a drop fails the run.
 2. **Function discovery** on Ballistic's `sysram`: entry, `jsr` targets,
    delay-slot-aware control flow (two delay packets after every ECU op).
 3. **Emitter**: one C function per routine, packets lowered in parallel

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+- `mperecomp dis`: table-driven MPE decoder (all instruction lengths, packet
+  boundaries, 32-bit immediate prefix, RCU `dec` flags, packet-relative
+  branches), printing in the SDK disassembler's layout.
+- `tools/oracle`: `asm` (SDK assembler as oracle), `explore.py` (bit-flip
+  form measurement), `gen_tables.py` (field inference, C table), `score.py`
+  (conformance harness over every halfword of a title's code).
+- `test_decode` unit test.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added
