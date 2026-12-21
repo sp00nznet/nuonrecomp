@@ -1,8 +1,13 @@
 # Changelog
 
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
 ## [Unreleased]
 
 ### Added
+- Release documents: NOTICE, CONTRIBUTING, CONTRIBUTORS; a games table,
+  a hero GIF and screenshots in the README; a documentation index.
 - Overlay sections become units on their own: a COFF code section linked
   to run somewhere other than where it is stored (`vaddr != paddr`) is MPE
   code the program copies out, so no `BLOBS` line is needed for it
