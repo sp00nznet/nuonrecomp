@@ -16,7 +16,8 @@ in the build tree and is never committed.
   any ECU instruction in them, because the hardware ignores those. On the
   untaken path they run as ordinary packets. The `,nop` forms have no slots.
 - **Control flow.** Each function walks its own branches, so every branch is
-  a local `goto`. A tail that two functions share is emitted in both. A call
+  a local `goto`. A `jmp` to an address that is not a function start is
+  taken as a return through a saved `rz` (`ld_s rz,r8` .. `jmp (r8)`). A tail that two functions share is emitted in both. A call
   is a direct C call when the target is a known function; otherwise it goes
   through `mpe_call`, which searches the function table. Calls outside the
   program go to `mpe_bios`.
@@ -35,9 +36,33 @@ in the build tree and is never committed.
 | `$4000_0000`.. | main bus RAM (16 MB) |
 | `$8000_0000`.. | system RAM (16 MB) |
 
+## BIOS
+
+A program calls the BIOS through a jump table at `$8000_0000`, 8 bytes an
+entry, arguments in `r0`.., result in `r0`. The entry offsets come from the
+symbol table of the SDK's `librombios.a` (read with `vmnm`, written into
+`runtime/mpe_bios.c` by hand). `mpe_bios` runs a high-level handler where one
+exists; any other entry is logged once by name with its arguments and
+returns 0. `MPE_TRACE=1` logs every handled call and its result.
+
+| Call | What the handler does |
+|---|---|
+| `ControllerInitialize` | returns a controller block in system RAM |
+| `TimeElapsed`, `VidSync` | count fields |
+| `VidQueryConfig`, `VidConfig` | report 720x480, accept the config |
+| `MemAlloc`, `MemLocalScratch` | bump allocator; 4 KB scratch in dtram |
+| `DMALinear` | copies between main bus and local memory |
+| `MediaOpen/Read/Close` | open a file in the disc's `NUON` directory; block numbers count from its start |
+| `$8000_8148`, `$8000_8cc0`, `$8000_8ca0` | Presentation Engine polls: "ready", "movie done", "player stopped". Not in the public SDK; inferred from Ballistic's calls. With no MPEG decoder the intro movie ends at once. |
+
+The program runner takes the disc image or a bare `.cof`:
+`ballistic "Ballistic (USA, Europe).iso"` finds `NUON/NUON.RUN`, recompiled
+at build time from the same file, and keeps the image open for `MediaRead`.
+
 ## Not yet
 
-- BIOS: calls into `$8000_0000`.. are logged and return.
-- Other MPEs, comm bus, DMA, video, audio, interrupts.
+- Other MPEs: `MPELoad`/`MPERun` start a helper program on MPE 1, which
+  Ballistic then waits on over the comm bus.
+- Comm bus, `DMABiLinear`, video output, audio, interrupts.
 - Load and multiply latency: results land at once. The manual's packing
   rules forbid code that could tell the difference.

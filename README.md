@@ -35,22 +35,22 @@ pulls the toolkit in as a submodule.
   opcode bits and operand fields. ([docs/ENCODING.md](docs/ENCODING.md))
 
 - **Function discovery.** `mperecomp funcs` walks control flow from the
-  entry and from every function prologue, resolving calls through registers
-  from `mv_s` constants. Ballistic: 858 functions, about 92% of its code
-  region.
+  entry, from every function prologue and through jump tables, resolving
+  calls through registers from `mv_s` constants. Ballistic: 965 functions.
 
 - **Emitter and runtime.** `mperecomp emit` writes C, one function per
   routine, and CMake's `nuon_recomp()` builds it with `runtime/`. Recompiled
-  Ballistic builds in under a minute and runs its startup code until it
-  waits on BIOS calls that are not implemented yet.
+  Ballistic builds in under a minute, runs from the disc image through a
+  high-level BIOS, loads and checksums its data, and stops where it starts
+  a helper program on a second MPE.
   ([docs/RUNTIME.md](docs/RUNTIME.md))
 
-Not yet: the BIOS, the runtime (four MPEs, comm bus,
-DMA, video/audio, BIOS calls). See [ROADMAP.md](ROADMAP.md).
+Not yet: the other three MPEs, comm bus, video,
+audio, interrupts. See [ROADMAP.md](ROADMAP.md).
 
 | Title | `info` / `extract` | Decode | Recompile | Runs |
 |---|---|---|---|---|
-| Ballistic | yes | **100%** of code | builds | startup, then waits on the BIOS |
+| Ballistic | yes | **100%** of code | builds | boots, loads data; stops at the second MPE |
 | Tempest 3000 | yes (66 sections) | **100%** of code | - | - |
 | Homebrew `NUON.CD` (Breakout) | yes | - | - | - |
 

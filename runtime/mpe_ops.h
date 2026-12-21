@@ -123,8 +123,10 @@ static inline void shift_(mpe_t *m, int d, uint32_t x, uint32_t r, int left) {
     W(d, r);
     setf(m, CC_Z | CC_N | CC_C | CC_V, zn(r) | ((left ? x >> 31 : x & 1) ? CC_C : 0));
 }
-#define op_asl_ir(m, o, n, k)       shift_(m, k, R(k), lshv(R(k), -(int)(n)), 1)
-#define op_asl_irr(m, o, n, i, k)   shift_(m, k, R(i), lshv(R(i), -(int)(n)), 1)
+/* the SDK disassembler prints asl #4 as asl #$fffffffc: the operand is the
+ * shift count negated, i.e. the >> amount (checked with llama) */
+#define op_asl_ir(m, o, n, k)       shift_(m, k, R(k), lshv(R(k), (int32_t)(n)), 1)
+#define op_asl_irr(m, o, n, i, k)   shift_(m, k, R(i), lshv(R(i), (int32_t)(n)), 1)
 #define op_asr_ir(m, o, n, k)       shift_(m, k, R(k), ashv(R(k), (int)(n)), 0)
 #define op_asr_irr(m, o, n, i, k)   shift_(m, k, R(i), ashv(R(i), (int)(n)), 0)
 #define op_lsr_ir(m, o, n, k)       shift_(m, k, R(k), lshv(R(k), (int)(n)), 0)

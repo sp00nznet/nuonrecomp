@@ -65,7 +65,7 @@ int mpe_decode(const uint8_t *p, size_t avail, uint32_t addr, uint32_t pkt, mpe_
             out->val[k] = -1;
             switch (o->kind) {
             case OP_CONST: out->name[k] = o->tmpl; break;
-            case OP_STRTAB: out->name[k] = o->strs[x]; ok = o->strs[x] != NULL; break;
+            case OP_STRTAB: out->name[k] = o->strs[x]; out->val[k] = x; ok = o->strs[x] != NULL; break;
             case OP_NUMTAB:
                 ok = o->vals[x] >= 0;
                 out->val[k] = (uint32_t)(o->vals[x] + (o->pcrel ? pkt : 0));

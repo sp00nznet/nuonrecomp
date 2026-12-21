@@ -2,20 +2,19 @@
 
 ## Next
 
-1. **Function discovery: table-called leaves.** `mperecomp funcs` follows
-   control flow from the entry and from every `ld_s rz` prologue, resolving
-   `jsr (rN)` through `mv_s` constants. Ballistic: 858 functions, about 92%
-   of its code region. Leaf functions reached only through pointer tables
-   are still missed; scan data for pointers into code. Overlay sections that
-   share addresses are only walked for the first one.
-2. **netlab recipe** running `score.py --min` on both titles so a decoder
+1. **Other MPEs.** Ballistic loads 0x424 bytes from `$8036_4360` into MPE
+   1's iram (`MPELoad`), starts it (`MPERun`) and waits for it on the comm
+   bus (`CommSendDirect`, `CommRecv`). Recompile such blobs as their own
+   unit (same as overlays below), run each MPE as its own `mpe_t`, and
+   carry comm-bus packets between them.
+2. **Video**: `VidSetup`/`VidChangeBase`/`DMABiLinear` to a window, then the
+   first frame.
+3. **netlab recipe** running `score.py --min` on both titles so a decoder
    drop fails the run.
-3. **BIOS**: Ballistic calls `$8000_0030`, `$8000_02c0`-`$8000_03a8` and
-   `$8000_8000`-`$8000_8148` during startup. Identify each from the public
-   bios.pdf and implement it at a high level.
-4. **Runtime**: comm bus between MPEs, DMA, interrupts, then video and audio.
+4. **Runtime**: interrupts, audio.
 5. **Overlays**: titles like Tempest 3000 link code for MPEs 1-3 into
-   MPE-local addresses; each overlay recompiles as its own unit.
+   MPE-local addresses; each overlay recompiles as its own unit. Overlay
+   sections that share addresses are only walked for the first one.
 6. `--headless --record out.mp4`, as in the other recomp toolkits.
 
 ## Deferred
